@@ -1678,7 +1678,7 @@ async def seed_showcase_data(db: AsyncSession) -> SeedSummary:
             "twin_id": twin_map["phoenix-retail-power-center"].id,
             "event_id": event_map["evt_showcase_phx_3"].id,
             "agent_run_id": None,
-            "rating": "noisy",
+            "rating": "noise",
             "comment": "Store was excluded from rejection schedule; downgrade from watch to info.",
             "channel": "web",
             "actor_label": "Retail Asset Manager",
