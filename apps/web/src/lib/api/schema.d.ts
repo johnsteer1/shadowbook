@@ -64,6 +64,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/briefs/{brief_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Permalink Brief
+         * @description Resolve a shareable institutional brief by Twin slug, Twin UUID, or Event UUID.
+         */
+        get: operations["getPermalinkBrief"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/evals/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Evals Summary
+         * @description Compute live API unit economics, agent execution metrics, and calibration scores.
+         */
+        get: operations["getEvalsSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/health": {
         parameters: {
             query?: never;
@@ -76,6 +116,26 @@ export interface paths {
          * @description Report service and database connectivity status (503 when DB unreachable).
          */
         get: operations["getHealth"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/radar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Radar Overview
+         * @description Aggregate the 5 compounding public alt-data signal tracks and tracked public entities.
+         */
+        get: operations["getRadarOverview"];
         put?: never;
         post?: never;
         delete?: never;
@@ -239,6 +299,236 @@ export interface components {
             unlocked: boolean;
         };
         /**
+         * AgentMetrics
+         * @description Aggregated Pydantic AI agent execution statistics.
+         */
+        AgentMetrics: {
+            /**
+             * Avg Cost Per Run Usd
+             * @default 0
+             */
+            avg_cost_per_run_usd: number;
+            /**
+             * Avg Input Tokens
+             * @default 0
+             */
+            avg_input_tokens: number;
+            /**
+             * Avg Latency Ms
+             * @default 0
+             */
+            avg_latency_ms: number;
+            /**
+             * Avg Output Tokens
+             * @default 0
+             */
+            avg_output_tokens: number;
+            /**
+             * Avg Total Tokens
+             * @default 0
+             */
+            avg_total_tokens: number;
+            /**
+             * Completed Runs
+             * @default 0
+             */
+            completed_runs: number;
+            /**
+             * Failed Runs
+             * @default 0
+             */
+            failed_runs: number;
+            /** Recent Runs */
+            recent_runs?: components["schemas"]["AgentRunSummary"][];
+            /**
+             * Success Rate Pct
+             * @default 0
+             */
+            success_rate_pct: number;
+            /**
+             * Total Runs
+             * @default 0
+             */
+            total_runs: number;
+        };
+        /**
+         * AgentRunSummary
+         * @description Compact summary of an agent execution run without raw message history.
+         */
+        AgentRunSummary: {
+            /** Agent Name */
+            agent_name: string;
+            /** Completed At */
+            completed_at?: string | null;
+            /** Error Message */
+            error_message?: string | null;
+            /**
+             * Estimated Cost Usd
+             * @default 0
+             */
+            estimated_cost_usd: number;
+            /** Event Id */
+            event_id?: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Input Summary */
+            input_summary: string;
+            /**
+             * Input Tokens
+             * @default 0
+             */
+            input_tokens: number;
+            /**
+             * Latency Ms
+             * @default 0
+             */
+            latency_ms: number;
+            /** Model Name */
+            model_name: string;
+            /**
+             * Output Tokens
+             * @default 0
+             */
+            output_tokens: number;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /** Status */
+            status: string;
+            /** Twin Id */
+            twin_id?: string | null;
+        };
+        /**
+         * BriefCitation
+         * @description Public source citation attached to an event in a brief.
+         */
+        BriefCitation: {
+            /** Published At */
+            published_at?: string | null;
+            /** Publisher */
+            publisher?: string | null;
+            /** Title */
+            title: string;
+            /** Url */
+            url?: string | null;
+        };
+        /**
+         * BriefEventItem
+         * @description Key cited market event displayed in an executive brief.
+         */
+        BriefEventItem: {
+            /** Citations */
+            citations?: components["schemas"]["BriefCitation"][];
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Severity */
+            severity: string;
+            /** Source */
+            source: string;
+            /** Summary */
+            summary: string;
+            /** Title */
+            title: string;
+            /** Triage Status */
+            triage_status: string;
+        };
+        /**
+         * BriefHypothesisItem
+         * @description Underwriting hypothesis row displayed in an executive brief.
+         */
+        BriefHypothesisItem: {
+            /** Breach Threshold */
+            breach_threshold: number;
+            /** Category */
+            category: string;
+            /** Current Prob */
+            current_prob: number;
+            /** Description */
+            description: string;
+            /** Direction */
+            direction: string;
+            /** Evidence Summary */
+            evidence_summary: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Status */
+            status: string;
+            /** Title */
+            title: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /**
+         * CalibrationMetrics
+         * @description Human-in-the-loop signal calibration metrics.
+         */
+        CalibrationMetrics: {
+            counts_by_rating?: components["schemas"]["FeedbackRatingCounts"];
+            /** Precision Pct */
+            precision_pct?: number | null;
+            /** Recent Feedback */
+            recent_feedback?: components["schemas"]["FeedbackNoteItem"][];
+            /** Signal To Noise Ratio */
+            signal_to_noise_ratio?: number | null;
+            /**
+             * Total Feedback
+             * @default 0
+             */
+            total_feedback: number;
+        };
+        /**
+         * DailySpendPoint
+         * @description Daily aggregated API spend broken down by service.
+         */
+        DailySpendPoint: {
+            /**
+             * Calls
+             * @default 0
+             */
+            calls: number;
+            /** Date */
+            date: string;
+            /**
+             * Openrouter Usd
+             * @default 0
+             */
+            openrouter_usd: number;
+            /**
+             * Other Usd
+             * @default 0
+             */
+            other_usd: number;
+            /**
+             * Parallel Usd
+             * @default 0
+             */
+            parallel_usd: number;
+            /**
+             * Total Usd
+             * @default 0
+             */
+            total_usd: number;
+        };
+        /**
          * DeepResearchRequest
          * @description Optional parameters for POST /api/twins/{slug}/deep-research.
          */
@@ -280,6 +570,22 @@ export interface components {
             updated_hypotheses: number;
         };
         /**
+         * EvalsSummaryResponse
+         * @description Complete live unit economics and calibration console response.
+         */
+        EvalsSummaryResponse: {
+            agents: components["schemas"]["AgentMetrics"];
+            calibration: components["schemas"]["CalibrationMetrics"];
+            /** Days */
+            days: number;
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+            spend: components["schemas"]["SpendMetrics"];
+        };
+        /**
          * EventSummary
          * @description Market signal or alert event on a twin timeline.
          */
@@ -312,6 +618,67 @@ export interface components {
             triage_status: string;
             /** Twin Id */
             twin_id?: string | null;
+        };
+        /**
+         * FeedbackNoteItem
+         * @description Recent human calibration note for alert/brief quality review.
+         */
+        FeedbackNoteItem: {
+            /** Actor Label */
+            actor_label?: string | null;
+            /** Agent Run Id */
+            agent_run_id?: string | null;
+            /** Channel */
+            channel: string;
+            /** Comment */
+            comment?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Event Id */
+            event_id?: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Rating */
+            rating: string;
+            /** Twin Id */
+            twin_id?: string | null;
+        };
+        /**
+         * FeedbackRatingCounts
+         * @description Counts of human calibration ratings across standard buckets.
+         */
+        FeedbackRatingCounts: {
+            /**
+             * Critical Catch
+             * @default 0
+             */
+            critical_catch: number;
+            /**
+             * Inaccurate
+             * @default 0
+             */
+            inaccurate: number;
+            /**
+             * Noise
+             * @default 0
+             */
+            noise: number;
+            /**
+             * Other
+             * @default 0
+             */
+            other: number;
+            /**
+             * Useful
+             * @default 0
+             */
+            useful: number;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -491,6 +858,57 @@ export interface components {
             updated_hypotheses: number;
         };
         /**
+         * PermalinkBriefResponse
+         * @description Institutional executive brief resolved by Twin slug, Twin UUID, or Event UUID.
+         */
+        PermalinkBriefResponse: {
+            /** Asset Class */
+            asset_class: string;
+            /** Brief Id */
+            brief_id: string;
+            /**
+             * Disclaimer
+             * @default 100% Public-Data Brief generated by Shadowbook. Compiled exclusively from public municipal records, SEC filings, and open web disclosures.
+             */
+            disclaimer: string;
+            /** Event Id */
+            event_id?: string | null;
+            /** Executive Highlights */
+            executive_highlights?: string[];
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+            /** Hypotheses */
+            hypotheses?: components["schemas"]["BriefHypothesisItem"][];
+            /** Key Events */
+            key_events?: components["schemas"]["BriefEventItem"][];
+            /** Market */
+            market: string;
+            /** Public Source Urls */
+            public_source_urls?: string[];
+            /**
+             * Resolved Kind
+             * @enum {string}
+             */
+            resolved_kind: "twin" | "event";
+            /** Status */
+            status: string;
+            /** Submarket */
+            submarket?: string | null;
+            /** Subtitle */
+            subtitle: string;
+            /** Thesis Summary */
+            thesis_summary: string;
+            /** Title */
+            title: string;
+            /** Twin Id */
+            twin_id?: string | null;
+            /** Twin Slug */
+            twin_slug?: string | null;
+        };
+        /**
          * PromoteHypothesisInput
          * @description Initial underwriting hypothesis tracked on a newly promoted twin.
          */
@@ -614,6 +1032,158 @@ export interface components {
             url: string;
         };
         /**
+         * PublicEntitySummary
+         * @description Tracked public real estate entity (REIT, developer, operator, municipality).
+         */
+        PublicEntitySummary: {
+            /** Cik */
+            cik?: string | null;
+            /** Entity Type */
+            entity_type: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Market */
+            market: string;
+            /** Name */
+            name: string;
+            /** Slug */
+            slug: string;
+            /**
+             * Snapshot Count
+             * @default 0
+             */
+            snapshot_count: number;
+            /** Ticker */
+            ticker?: string | null;
+            /** Website Url */
+            website_url?: string | null;
+        };
+        /**
+         * RadarResponse
+         * @description Aggregated payload powering the 5-signal Alt-Data Radar dashboard.
+         */
+        RadarResponse: {
+            /** Available Markets */
+            available_markets?: string[];
+            /** Days */
+            days: number;
+            /** Market Filter */
+            market_filter?: string | null;
+            /** Public Entities */
+            public_entities?: components["schemas"]["PublicEntitySummary"][];
+            /** Recent Snapshots */
+            recent_snapshots?: components["schemas"]["RadarSnapshotItem"][];
+            /** Series */
+            series?: components["schemas"]["RadarTimeSeriesPoint"][];
+            /** Signal Type Filter */
+            signal_type_filter?: ("permits" | "zoning" | "sec_filings" | "hiring_velocity" | "cmbs_distress") | null;
+            /** Signals */
+            signals?: components["schemas"]["RadarSignalSummary"][];
+            /**
+             * Total Snapshots
+             * @default 0
+             */
+            total_snapshots: number;
+        };
+        /**
+         * RadarSignalSummary
+         * @description Summary card metrics for one of the five compounding alt-data tracks.
+         */
+        RadarSignalSummary: {
+            /** Baseline Value */
+            baseline_value?: number | null;
+            /** Delta Pct */
+            delta_pct?: number | null;
+            /** Description */
+            description: string;
+            /** Label */
+            label: string;
+            /** Latest Captured At */
+            latest_captured_at?: string | null;
+            /** Latest Market */
+            latest_market?: string | null;
+            /** Latest Metric Name */
+            latest_metric_name?: string | null;
+            /** Latest Source Url */
+            latest_source_url?: string | null;
+            /** Latest Value */
+            latest_value?: number | null;
+            /** Metric Unit */
+            metric_unit?: string | null;
+            /**
+             * Signal Type
+             * @enum {string}
+             */
+            signal_type: "permits" | "zoning" | "sec_filings" | "hiring_velocity" | "cmbs_distress";
+            /**
+             * Snapshot Count
+             * @default 0
+             */
+            snapshot_count: number;
+        };
+        /**
+         * RadarSnapshotItem
+         * @description Recent alt-data snapshot row for the public signal evidence ledger.
+         */
+        RadarSnapshotItem: {
+            /** Baseline Value */
+            baseline_value?: number | null;
+            /**
+             * Captured At
+             * Format: date-time
+             */
+            captured_at: string;
+            /** Delta Pct */
+            delta_pct?: number | null;
+            /** Entity Name */
+            entity_name?: string | null;
+            /** Entity Ticker */
+            entity_ticker?: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Market */
+            market: string;
+            /** Metric Name */
+            metric_name: string;
+            /** Metric Unit */
+            metric_unit: string;
+            /** Metric Value */
+            metric_value: number;
+            /** Signal Type */
+            signal_type: string;
+            /** Source Url */
+            source_url?: string | null;
+        };
+        /**
+         * RadarTimeSeriesPoint
+         * @description Chronological alt-data observation for trend charting.
+         */
+        RadarTimeSeriesPoint: {
+            /** Date */
+            date: string;
+            /** Delta Pct */
+            delta_pct?: number | null;
+            /** Market */
+            market: string;
+            /** Metric Name */
+            metric_name: string;
+            /** Metric Unit */
+            metric_unit: string;
+            /** Metric Value */
+            metric_value: number;
+            /**
+             * Signal Type
+             * @enum {string}
+             */
+            signal_type: "permits" | "zoning" | "sec_filings" | "hiring_velocity" | "cmbs_distress";
+        };
+        /**
          * RecentScreenItem
          * @description Summary of a completed public screener run from agent_runs.
          */
@@ -733,6 +1303,69 @@ export interface components {
              * @description Optional public investment thesis or risk focus to red-team.
              */
             thesis_angle?: string | null;
+        };
+        /**
+         * SpendMetrics
+         * @description Live API unit economics computed from api_usage_ledger.
+         */
+        SpendMetrics: {
+            /**
+             * Avg Latency Ms
+             * @default 0
+             */
+            avg_latency_ms: number;
+            /** Daily Spend */
+            daily_spend?: components["schemas"]["DailySpendPoint"][];
+            /**
+             * Error Count
+             * @default 0
+             */
+            error_count: number;
+            /**
+             * Error Rate Pct
+             * @default 0
+             */
+            error_rate_pct: number;
+            /**
+             * Openrouter Spend Usd
+             * @default 0
+             */
+            openrouter_spend_usd: number;
+            /**
+             * Other Spend Usd
+             * @default 0
+             */
+            other_spend_usd: number;
+            /**
+             * Parallel Cap Utilization Pct
+             * @default 0
+             */
+            parallel_cap_utilization_pct: number;
+            /**
+             * Parallel Daily Spend Cap Usd
+             * @default 0
+             */
+            parallel_daily_spend_cap_usd: number;
+            /**
+             * Parallel Spend 24H Usd
+             * @default 0
+             */
+            parallel_spend_24h_usd: number;
+            /**
+             * Parallel Spend Usd
+             * @default 0
+             */
+            parallel_spend_usd: number;
+            /**
+             * Total Calls
+             * @default 0
+             */
+            total_calls: number;
+            /**
+             * Total Spend Usd
+             * @default 0
+             */
+            total_spend_usd: number;
         };
         /**
          * SuggestedMonitor
@@ -1012,6 +1645,69 @@ export interface operations {
             };
         };
     };
+    getPermalinkBrief: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                brief_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PermalinkBriefResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getEvalsSummary: {
+        parameters: {
+            query?: {
+                /** @description Lookback window in days for spend, agent runs, and feedback. */
+                days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvalsSummaryResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     getHealth: {
         parameters: {
             query?: never;
@@ -1028,6 +1724,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HealthResponse"];
+                };
+            };
+        };
+    };
+    getRadarOverview: {
+        parameters: {
+            query?: {
+                /** @description Optional filter for one of the 5 compounding alt-data tracks. */
+                signal_type?: ("permits" | "zoning" | "sec_filings" | "hiring_velocity" | "cmbs_distress") | null;
+                /** @description Optional exact market name filter. */
+                market?: string | null;
+                /** @description Lookback window in days for alt-data snapshots. */
+                days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RadarResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

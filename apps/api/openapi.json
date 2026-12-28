@@ -20,6 +20,417 @@
         "title": "AccessStatusResponse",
         "type": "object"
       },
+      "AgentMetrics": {
+        "description": "Aggregated Pydantic AI agent execution statistics.",
+        "properties": {
+          "avg_cost_per_run_usd": {
+            "default": 0.0,
+            "title": "Avg Cost Per Run Usd",
+            "type": "number"
+          },
+          "avg_input_tokens": {
+            "default": 0.0,
+            "title": "Avg Input Tokens",
+            "type": "number"
+          },
+          "avg_latency_ms": {
+            "default": 0.0,
+            "title": "Avg Latency Ms",
+            "type": "number"
+          },
+          "avg_output_tokens": {
+            "default": 0.0,
+            "title": "Avg Output Tokens",
+            "type": "number"
+          },
+          "avg_total_tokens": {
+            "default": 0.0,
+            "title": "Avg Total Tokens",
+            "type": "number"
+          },
+          "completed_runs": {
+            "default": 0,
+            "title": "Completed Runs",
+            "type": "integer"
+          },
+          "failed_runs": {
+            "default": 0,
+            "title": "Failed Runs",
+            "type": "integer"
+          },
+          "recent_runs": {
+            "items": {
+              "$ref": "#/components/schemas/AgentRunSummary"
+            },
+            "title": "Recent Runs",
+            "type": "array"
+          },
+          "success_rate_pct": {
+            "default": 0.0,
+            "title": "Success Rate Pct",
+            "type": "number"
+          },
+          "total_runs": {
+            "default": 0,
+            "title": "Total Runs",
+            "type": "integer"
+          }
+        },
+        "title": "AgentMetrics",
+        "type": "object"
+      },
+      "AgentRunSummary": {
+        "description": "Compact summary of an agent execution run without raw message history.",
+        "properties": {
+          "agent_name": {
+            "title": "Agent Name",
+            "type": "string"
+          },
+          "completed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message"
+          },
+          "estimated_cost_usd": {
+            "default": 0.0,
+            "title": "Estimated Cost Usd",
+            "type": "number"
+          },
+          "event_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Id"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "input_summary": {
+            "title": "Input Summary",
+            "type": "string"
+          },
+          "input_tokens": {
+            "default": 0,
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "latency_ms": {
+            "default": 0,
+            "title": "Latency Ms",
+            "type": "integer"
+          },
+          "model_name": {
+            "title": "Model Name",
+            "type": "string"
+          },
+          "output_tokens": {
+            "default": 0,
+            "title": "Output Tokens",
+            "type": "integer"
+          },
+          "started_at": {
+            "format": "date-time",
+            "title": "Started At",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "twin_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Twin Id"
+          }
+        },
+        "required": [
+          "id",
+          "agent_name",
+          "model_name",
+          "status",
+          "input_summary",
+          "started_at"
+        ],
+        "title": "AgentRunSummary",
+        "type": "object"
+      },
+      "BriefCitation": {
+        "description": "Public source citation attached to an event in a brief.",
+        "properties": {
+          "published_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
+          "publisher": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publisher"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "title": "BriefCitation",
+        "type": "object"
+      },
+      "BriefEventItem": {
+        "description": "Key cited market event displayed in an executive brief.",
+        "properties": {
+          "citations": {
+            "items": {
+              "$ref": "#/components/schemas/BriefCitation"
+            },
+            "title": "Citations",
+            "type": "array"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "severity": {
+            "title": "Severity",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "triage_status": {
+            "title": "Triage Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "source",
+          "severity",
+          "title",
+          "summary",
+          "triage_status",
+          "occurred_at"
+        ],
+        "title": "BriefEventItem",
+        "type": "object"
+      },
+      "BriefHypothesisItem": {
+        "description": "Underwriting hypothesis row displayed in an executive brief.",
+        "properties": {
+          "breach_threshold": {
+            "title": "Breach Threshold",
+            "type": "number"
+          },
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "current_prob": {
+            "title": "Current Prob",
+            "type": "number"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "direction": {
+            "title": "Direction",
+            "type": "string"
+          },
+          "evidence_summary": {
+            "title": "Evidence Summary",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "category",
+          "description",
+          "current_prob",
+          "breach_threshold",
+          "direction",
+          "status",
+          "evidence_summary",
+          "updated_at"
+        ],
+        "title": "BriefHypothesisItem",
+        "type": "object"
+      },
+      "CalibrationMetrics": {
+        "description": "Human-in-the-loop signal calibration metrics.",
+        "properties": {
+          "counts_by_rating": {
+            "$ref": "#/components/schemas/FeedbackRatingCounts"
+          },
+          "precision_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Precision Pct"
+          },
+          "recent_feedback": {
+            "items": {
+              "$ref": "#/components/schemas/FeedbackNoteItem"
+            },
+            "title": "Recent Feedback",
+            "type": "array"
+          },
+          "signal_to_noise_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Signal To Noise Ratio"
+          },
+          "total_feedback": {
+            "default": 0,
+            "title": "Total Feedback",
+            "type": "integer"
+          }
+        },
+        "title": "CalibrationMetrics",
+        "type": "object"
+      },
+      "DailySpendPoint": {
+        "description": "Daily aggregated API spend broken down by service.",
+        "properties": {
+          "calls": {
+            "default": 0,
+            "title": "Calls",
+            "type": "integer"
+          },
+          "date": {
+            "title": "Date",
+            "type": "string"
+          },
+          "openrouter_usd": {
+            "default": 0.0,
+            "title": "Openrouter Usd",
+            "type": "number"
+          },
+          "other_usd": {
+            "default": 0.0,
+            "title": "Other Usd",
+            "type": "number"
+          },
+          "parallel_usd": {
+            "default": 0.0,
+            "title": "Parallel Usd",
+            "type": "number"
+          },
+          "total_usd": {
+            "default": 0.0,
+            "title": "Total Usd",
+            "type": "number"
+          }
+        },
+        "required": [
+          "date"
+        ],
+        "title": "DailySpendPoint",
+        "type": "object"
+      },
       "DeepResearchRequest": {
         "description": "Optional parameters for POST /api/twins/{slug}/deep-research.",
         "properties": {
@@ -104,6 +515,38 @@
         "title": "DeepResearchResponse",
         "type": "object"
       },
+      "EvalsSummaryResponse": {
+        "description": "Complete live unit economics and calibration console response.",
+        "properties": {
+          "agents": {
+            "$ref": "#/components/schemas/AgentMetrics"
+          },
+          "calibration": {
+            "$ref": "#/components/schemas/CalibrationMetrics"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "generated_at": {
+            "format": "date-time",
+            "title": "Generated At",
+            "type": "string"
+          },
+          "spend": {
+            "$ref": "#/components/schemas/SpendMetrics"
+          }
+        },
+        "required": [
+          "days",
+          "generated_at",
+          "spend",
+          "agents",
+          "calibration"
+        ],
+        "title": "EvalsSummaryResponse",
+        "type": "object"
+      },
       "EventSummary": {
         "description": "Market signal or alert event on a twin timeline.",
         "properties": {
@@ -180,6 +623,127 @@
           "occurred_at"
         ],
         "title": "EventSummary",
+        "type": "object"
+      },
+      "FeedbackNoteItem": {
+        "description": "Recent human calibration note for alert/brief quality review.",
+        "properties": {
+          "actor_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Label"
+          },
+          "agent_run_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Run Id"
+          },
+          "channel": {
+            "title": "Channel",
+            "type": "string"
+          },
+          "comment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comment"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "event_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Id"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "rating": {
+            "title": "Rating",
+            "type": "string"
+          },
+          "twin_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Twin Id"
+          }
+        },
+        "required": [
+          "id",
+          "rating",
+          "channel",
+          "created_at"
+        ],
+        "title": "FeedbackNoteItem",
+        "type": "object"
+      },
+      "FeedbackRatingCounts": {
+        "description": "Counts of human calibration ratings across standard buckets.",
+        "properties": {
+          "critical_catch": {
+            "default": 0,
+            "title": "Critical Catch",
+            "type": "integer"
+          },
+          "inaccurate": {
+            "default": 0,
+            "title": "Inaccurate",
+            "type": "integer"
+          },
+          "noise": {
+            "default": 0,
+            "title": "Noise",
+            "type": "integer"
+          },
+          "other": {
+            "default": 0,
+            "title": "Other",
+            "type": "integer"
+          },
+          "useful": {
+            "default": 0,
+            "title": "Useful",
+            "type": "integer"
+          }
+        },
+        "title": "FeedbackRatingCounts",
         "type": "object"
       },
       "HTTPValidationError": {
@@ -571,6 +1135,144 @@
         "title": "ParallelWebhookResponse",
         "type": "object"
       },
+      "PermalinkBriefResponse": {
+        "description": "Institutional executive brief resolved by Twin slug, Twin UUID, or Event UUID.",
+        "properties": {
+          "asset_class": {
+            "title": "Asset Class",
+            "type": "string"
+          },
+          "brief_id": {
+            "title": "Brief Id",
+            "type": "string"
+          },
+          "disclaimer": {
+            "default": "100% Public-Data Brief generated by Shadowbook. Compiled exclusively from public municipal records, SEC filings, and open web disclosures.",
+            "title": "Disclaimer",
+            "type": "string"
+          },
+          "event_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Id"
+          },
+          "executive_highlights": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Executive Highlights",
+            "type": "array"
+          },
+          "generated_at": {
+            "format": "date-time",
+            "title": "Generated At",
+            "type": "string"
+          },
+          "hypotheses": {
+            "items": {
+              "$ref": "#/components/schemas/BriefHypothesisItem"
+            },
+            "title": "Hypotheses",
+            "type": "array"
+          },
+          "key_events": {
+            "items": {
+              "$ref": "#/components/schemas/BriefEventItem"
+            },
+            "title": "Key Events",
+            "type": "array"
+          },
+          "market": {
+            "title": "Market",
+            "type": "string"
+          },
+          "public_source_urls": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Public Source Urls",
+            "type": "array"
+          },
+          "resolved_kind": {
+            "enum": [
+              "twin",
+              "event"
+            ],
+            "title": "Resolved Kind",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "submarket": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submarket"
+          },
+          "subtitle": {
+            "title": "Subtitle",
+            "type": "string"
+          },
+          "thesis_summary": {
+            "title": "Thesis Summary",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "twin_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Twin Id"
+          },
+          "twin_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Twin Slug"
+          }
+        },
+        "required": [
+          "brief_id",
+          "resolved_kind",
+          "title",
+          "subtitle",
+          "asset_class",
+          "market",
+          "status",
+          "generated_at",
+          "thesis_summary"
+        ],
+        "title": "PermalinkBriefResponse",
+        "type": "object"
+      },
       "PromoteHypothesisInput": {
         "description": "Initial underwriting hypothesis tracked on a newly promoted twin.",
         "properties": {
@@ -842,6 +1544,445 @@
           "url"
         ],
         "title": "PublicCitation",
+        "type": "object"
+      },
+      "PublicEntitySummary": {
+        "description": "Tracked public real estate entity (REIT, developer, operator, municipality).",
+        "properties": {
+          "cik": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cik"
+          },
+          "entity_type": {
+            "title": "Entity Type",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "market": {
+            "title": "Market",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "snapshot_count": {
+            "default": 0,
+            "title": "Snapshot Count",
+            "type": "integer"
+          },
+          "ticker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ticker"
+          },
+          "website_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Website Url"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "name",
+          "entity_type",
+          "market"
+        ],
+        "title": "PublicEntitySummary",
+        "type": "object"
+      },
+      "RadarResponse": {
+        "description": "Aggregated payload powering the 5-signal Alt-Data Radar dashboard.",
+        "properties": {
+          "available_markets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Available Markets",
+            "type": "array"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "market_filter": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market Filter"
+          },
+          "public_entities": {
+            "items": {
+              "$ref": "#/components/schemas/PublicEntitySummary"
+            },
+            "title": "Public Entities",
+            "type": "array"
+          },
+          "recent_snapshots": {
+            "items": {
+              "$ref": "#/components/schemas/RadarSnapshotItem"
+            },
+            "title": "Recent Snapshots",
+            "type": "array"
+          },
+          "series": {
+            "items": {
+              "$ref": "#/components/schemas/RadarTimeSeriesPoint"
+            },
+            "title": "Series",
+            "type": "array"
+          },
+          "signal_type_filter": {
+            "anyOf": [
+              {
+                "enum": [
+                  "permits",
+                  "zoning",
+                  "sec_filings",
+                  "hiring_velocity",
+                  "cmbs_distress"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Signal Type Filter"
+          },
+          "signals": {
+            "items": {
+              "$ref": "#/components/schemas/RadarSignalSummary"
+            },
+            "title": "Signals",
+            "type": "array"
+          },
+          "total_snapshots": {
+            "default": 0,
+            "title": "Total Snapshots",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "days"
+        ],
+        "title": "RadarResponse",
+        "type": "object"
+      },
+      "RadarSignalSummary": {
+        "description": "Summary card metrics for one of the five compounding alt-data tracks.",
+        "properties": {
+          "baseline_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baseline Value"
+          },
+          "delta_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delta Pct"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "latest_captured_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Captured At"
+          },
+          "latest_market": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Market"
+          },
+          "latest_metric_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Metric Name"
+          },
+          "latest_source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Source Url"
+          },
+          "latest_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Value"
+          },
+          "metric_unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metric Unit"
+          },
+          "signal_type": {
+            "enum": [
+              "permits",
+              "zoning",
+              "sec_filings",
+              "hiring_velocity",
+              "cmbs_distress"
+            ],
+            "title": "Signal Type",
+            "type": "string"
+          },
+          "snapshot_count": {
+            "default": 0,
+            "title": "Snapshot Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "signal_type",
+          "label",
+          "description"
+        ],
+        "title": "RadarSignalSummary",
+        "type": "object"
+      },
+      "RadarSnapshotItem": {
+        "description": "Recent alt-data snapshot row for the public signal evidence ledger.",
+        "properties": {
+          "baseline_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baseline Value"
+          },
+          "captured_at": {
+            "format": "date-time",
+            "title": "Captured At",
+            "type": "string"
+          },
+          "delta_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delta Pct"
+          },
+          "entity_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity Name"
+          },
+          "entity_ticker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity Ticker"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "market": {
+            "title": "Market",
+            "type": "string"
+          },
+          "metric_name": {
+            "title": "Metric Name",
+            "type": "string"
+          },
+          "metric_unit": {
+            "title": "Metric Unit",
+            "type": "string"
+          },
+          "metric_value": {
+            "title": "Metric Value",
+            "type": "number"
+          },
+          "signal_type": {
+            "title": "Signal Type",
+            "type": "string"
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url"
+          }
+        },
+        "required": [
+          "id",
+          "signal_type",
+          "market",
+          "metric_name",
+          "metric_value",
+          "metric_unit",
+          "captured_at"
+        ],
+        "title": "RadarSnapshotItem",
+        "type": "object"
+      },
+      "RadarTimeSeriesPoint": {
+        "description": "Chronological alt-data observation for trend charting.",
+        "properties": {
+          "date": {
+            "title": "Date",
+            "type": "string"
+          },
+          "delta_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delta Pct"
+          },
+          "market": {
+            "title": "Market",
+            "type": "string"
+          },
+          "metric_name": {
+            "title": "Metric Name",
+            "type": "string"
+          },
+          "metric_unit": {
+            "title": "Metric Unit",
+            "type": "string"
+          },
+          "metric_value": {
+            "title": "Metric Value",
+            "type": "number"
+          },
+          "signal_type": {
+            "enum": [
+              "permits",
+              "zoning",
+              "sec_filings",
+              "hiring_velocity",
+              "cmbs_distress"
+            ],
+            "title": "Signal Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "date",
+          "signal_type",
+          "market",
+          "metric_name",
+          "metric_value",
+          "metric_unit"
+        ],
+        "title": "RadarTimeSeriesPoint",
         "type": "object"
       },
       "RecentScreenItem": {
@@ -1144,6 +2285,75 @@
           "deal_prompt"
         ],
         "title": "ScreenerRequest",
+        "type": "object"
+      },
+      "SpendMetrics": {
+        "description": "Live API unit economics computed from api_usage_ledger.",
+        "properties": {
+          "avg_latency_ms": {
+            "default": 0.0,
+            "title": "Avg Latency Ms",
+            "type": "number"
+          },
+          "daily_spend": {
+            "items": {
+              "$ref": "#/components/schemas/DailySpendPoint"
+            },
+            "title": "Daily Spend",
+            "type": "array"
+          },
+          "error_count": {
+            "default": 0,
+            "title": "Error Count",
+            "type": "integer"
+          },
+          "error_rate_pct": {
+            "default": 0.0,
+            "title": "Error Rate Pct",
+            "type": "number"
+          },
+          "openrouter_spend_usd": {
+            "default": 0.0,
+            "title": "Openrouter Spend Usd",
+            "type": "number"
+          },
+          "other_spend_usd": {
+            "default": 0.0,
+            "title": "Other Spend Usd",
+            "type": "number"
+          },
+          "parallel_cap_utilization_pct": {
+            "default": 0.0,
+            "title": "Parallel Cap Utilization Pct",
+            "type": "number"
+          },
+          "parallel_daily_spend_cap_usd": {
+            "default": 0.0,
+            "title": "Parallel Daily Spend Cap Usd",
+            "type": "number"
+          },
+          "parallel_spend_24h_usd": {
+            "default": 0.0,
+            "title": "Parallel Spend 24H Usd",
+            "type": "number"
+          },
+          "parallel_spend_usd": {
+            "default": 0.0,
+            "title": "Parallel Spend Usd",
+            "type": "number"
+          },
+          "total_calls": {
+            "default": 0,
+            "title": "Total Calls",
+            "type": "integer"
+          },
+          "total_spend_usd": {
+            "default": 0.0,
+            "title": "Total Spend Usd",
+            "type": "number"
+          }
+        },
+        "title": "SpendMetrics",
         "type": "object"
       },
       "SuggestedMonitor": {
@@ -1668,6 +2878,97 @@
         ]
       }
     },
+    "/api/briefs/{brief_id}": {
+      "get": {
+        "description": "Resolve a shareable institutional brief by Twin slug, Twin UUID, or Event UUID.",
+        "operationId": "getPermalinkBrief",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "brief_id",
+            "required": true,
+            "schema": {
+              "title": "Brief Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PermalinkBriefResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Permalink Brief",
+        "tags": [
+          "briefs"
+        ]
+      }
+    },
+    "/api/evals/summary": {
+      "get": {
+        "description": "Compute live API unit economics, agent execution metrics, and calibration scores.",
+        "operationId": "getEvalsSummary",
+        "parameters": [
+          {
+            "description": "Lookback window in days for spend, agent runs, and feedback.",
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "description": "Lookback window in days for spend, agent runs, and feedback.",
+              "maximum": 365,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvalsSummaryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Evals Summary",
+        "tags": [
+          "evals"
+        ]
+      }
+    },
     "/api/health": {
       "get": {
         "description": "Report service and database connectivity status (503 when DB unreachable).",
@@ -1687,6 +2988,97 @@
         "summary": "Get Health",
         "tags": [
           "health"
+        ]
+      }
+    },
+    "/api/radar": {
+      "get": {
+        "description": "Aggregate the 5 compounding public alt-data signal tracks and tracked public entities.",
+        "operationId": "getRadarOverview",
+        "parameters": [
+          {
+            "description": "Optional filter for one of the 5 compounding alt-data tracks.",
+            "in": "query",
+            "name": "signal_type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "permits",
+                    "zoning",
+                    "sec_filings",
+                    "hiring_velocity",
+                    "cmbs_distress"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional filter for one of the 5 compounding alt-data tracks.",
+              "title": "Signal Type"
+            }
+          },
+          {
+            "description": "Optional exact market name filter.",
+            "in": "query",
+            "name": "market",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional exact market name filter.",
+              "title": "Market"
+            }
+          },
+          {
+            "description": "Lookback window in days for alt-data snapshots.",
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 90,
+              "description": "Lookback window in days for alt-data snapshots.",
+              "maximum": 365,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RadarResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Radar Overview",
+        "tags": [
+          "radar"
         ]
       }
     },
