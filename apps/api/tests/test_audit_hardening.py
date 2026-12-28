@@ -865,7 +865,8 @@ def test_sanitize_path_segment_allows_valid_ids() -> None:
         "ftp://example.org/file.pdf",
         "https://",
         "http://",
-        "https://example.org/has space",
+        "https://exam ple.org/host-space",
+        "https://example.org/has\nnewline",
         "https://example.org/" + ("a" * 2040),
     ],
 )
