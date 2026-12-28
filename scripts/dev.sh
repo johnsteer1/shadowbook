@@ -2,16 +2,45 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-STATE_DIR="/tmp/shadowbook-dev"
+API_PORT="${API_PORT:-8000}"
+WEB_PORT="${WEB_PORT:-3000}"
+
+# Derive an isolated, user-private state directory per checkout + port configuration
+_state_key="$(printf '%s:%s:%s' "$ROOT_DIR" "$API_PORT" "$WEB_PORT" | cksum | awk '{print $1}')"
+STATE_BASE="${XDG_RUNTIME_DIR:-${HOME}/.cache}/shadowbook-dev"
+STATE_DIR="$STATE_BASE/stack-${_state_key}"
+
+ensure_private_dir() {
+  local dir="$1"
+  if [[ -L "$dir" ]]; then
+    echo "ERROR: State directory must not be a symlink: $dir" >&2
+    exit 1
+  fi
+  if [[ -e "$dir" ]]; then
+    if [[ ! -d "$dir" || ! -O "$dir" ]]; then
+      echo "ERROR: State directory must be a directory owned by the current user: $dir" >&2
+      exit 1
+    fi
+    local perms
+    perms="$(stat -f '%Lp' "$dir" 2>/dev/null || stat -c '%a' "$dir" 2>/dev/null || true)"
+    if [[ -z "$perms" || "$perms" != "700" ]]; then
+      chmod 700 "$dir" 2>/dev/null || {
+        echo "ERROR: State directory must not be group/world-writable (mode 700 required): $dir" >&2
+        exit 1
+      }
+    fi
+  else
+    mkdir -p -m 700 "$dir"
+  fi
+}
+
+ensure_private_dir "$STATE_BASE"
+ensure_private_dir "$STATE_DIR"
+
 API_PID_FILE="$STATE_DIR/api.pid"
 WEB_PID_FILE="$STATE_DIR/web.pid"
 API_LOG="$STATE_DIR/api.log"
 WEB_LOG="$STATE_DIR/web.log"
-
-API_PORT="${API_PORT:-8000}"
-WEB_PORT="${WEB_PORT:-3000}"
-
-mkdir -p "$STATE_DIR"
 
 usage() {
   cat <<EOF
@@ -84,7 +113,7 @@ port_in_use() {
     lsof -tiTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1
     return $?
   fi
-  curl -sf --max-time 1 "http://127.0.0.1:$port" >/dev/null 2>&1
+  curl -sf --connect-timeout 1 --max-time 2 "http://127.0.0.1:$port" >/dev/null 2>&1
 }
 
 cmd_down() {
@@ -101,13 +130,13 @@ cmd_status() {
   if is_pid_running "$API_PID_FILE" && pid_matches_pattern "$(cat "$API_PID_FILE")" "uvicorn"; then
     api_up="running (http://127.0.0.1:$API_PORT)"
   elif port_in_use "$API_PORT"; then
-    api_up="running (unmanaged listener on :$API_PORT)"
+    api_up="port in use by another process (:$API_PORT)"
   fi
 
   if is_pid_running "$WEB_PID_FILE" && pid_matches_pattern "$(cat "$WEB_PID_FILE")" "next"; then
     web_up="running (http://localhost:$WEB_PORT)"
   elif port_in_use "$WEB_PORT"; then
-    web_up="running (unmanaged listener on :$WEB_PORT)"
+    web_up="port in use by another process (:$WEB_PORT)"
   fi
 
   echo "API: $api_up"
@@ -161,14 +190,13 @@ cmd_up() {
   : > "$API_LOG"
   : > "$WEB_LOG"
 
+  # Clean up newly launched processes if startup is interrupted before readiness
+  trap 'cmd_down >/dev/null 2>&1 || true; exit 130' INT TERM
+
   echo "Starting API on http://127.0.0.1:$API_PORT ..."
   (
     cd "$ROOT_DIR/apps/api"
-    set -a
-    # shellcheck disable=SC1090
-    source "$env_file"
-    set +a
-    nohup uv run uvicorn shadowbook.main:app --reload --host 127.0.0.1 --port "$API_PORT" >"$API_LOG" 2>&1 </dev/null &
+    nohup uv run uvicorn shadowbook.main:app --reload --env-file "$env_file" --host 127.0.0.1 --port "$API_PORT" >"$API_LOG" 2>&1 </dev/null &
     echo $! > "$API_PID_FILE"
   )
 
@@ -193,8 +221,8 @@ cmd_up() {
       crashed=1
       break
     fi
-    if curl -sf "http://127.0.0.1:$API_PORT/api/health" >/dev/null 2>&1 \
-      && curl -sf "http://127.0.0.1:$WEB_PORT/" >/dev/null 2>&1; then
+    if curl -sf --connect-timeout 1 --max-time 2 "http://127.0.0.1:$API_PORT/api/health" >/dev/null 2>&1 \
+      && curl -sf --connect-timeout 1 --max-time 2 "http://127.0.0.1:$WEB_PORT/" >/dev/null 2>&1; then
       ready=1
       break
     fi
@@ -204,6 +232,7 @@ cmd_up() {
   echo ""
 
   if [[ "$ready" -ne 1 ]]; then
+    trap - INT TERM
     if [[ "$crashed" -eq 1 ]]; then
       echo "ERROR: A server exited during startup. Stopping remaining processes..." >&2
     else
@@ -213,6 +242,8 @@ cmd_up() {
     echo "Check logs: tail -n 50 $API_LOG $WEB_LOG" >&2
     exit 1
   fi
+
+  trap - INT TERM
 
   echo "Shadowbook is ready:"
   echo "  Web:  http://localhost:$WEB_PORT"
