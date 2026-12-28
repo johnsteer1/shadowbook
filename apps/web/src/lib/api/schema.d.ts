@@ -144,6 +144,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/twins/promote": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Promote Twin
+         * @description Promote a public deal or screened report into a monitored Deal Digital Twin.
+         */
+        post: operations["promoteTwin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/twins/{slug}": {
         parameters: {
             query?: never;
@@ -164,6 +184,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/twins/{slug}/deep-research": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Twin Deep Research
+         * @description Run a targeted Parallel public-data search + triage refresh for a Deal Digital Twin.
+         */
+        post: operations["runTwinDeepResearch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/webhooks/parallel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Receive Parallel Webhook
+         * @description Receive, verify, deduplicate, and triage an incoming Parallel monitor webhook event.
+         */
+        post: operations["receiveParallelWebhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -177,6 +237,47 @@ export interface components {
             gate_configured: boolean;
             /** Unlocked */
             unlocked: boolean;
+        };
+        /**
+         * DeepResearchRequest
+         * @description Optional parameters for POST /api/twins/{slug}/deep-research.
+         */
+        DeepResearchRequest: {
+            /** Focus Prompt */
+            focus_prompt?: string | null;
+            /**
+             * Max Results
+             * @default 6
+             */
+            max_results: number;
+            /**
+             * Search Mode
+             * @default fast
+             * @enum {string}
+             */
+            search_mode: "turbo" | "fast" | "basic" | "advanced";
+        };
+        /**
+         * DeepResearchResponse
+         * @description Result returned by POST /api/twins/{slug}/deep-research.
+         */
+        DeepResearchResponse: {
+            /**
+             * Agent Run Id
+             * Format: uuid
+             */
+            agent_run_id: string;
+            /** Breached Hypotheses */
+            breached_hypotheses: number;
+            decision: components["schemas"]["TriageDecision"];
+            event: components["schemas"]["EventSummary"];
+            /** Search Result Count */
+            search_result_count: number;
+            twin: components["schemas"]["TwinDetailResponse"];
+            /** Twin Slug */
+            twin_slug: string;
+            /** Updated Hypotheses */
+            updated_hypotheses: number;
         };
         /**
          * EventSummary
@@ -267,6 +368,23 @@ export interface components {
             recorded_at: string;
         };
         /**
+         * HypothesisProbabilityUpdate
+         * @description Structured probability revision for a single underwriting hypothesis.
+         */
+        HypothesisProbabilityUpdate: {
+            /** Citations */
+            citations?: components["schemas"]["TriageCitation"][];
+            /**
+             * Hypothesis Id
+             * Format: uuid
+             */
+            hypothesis_id: string;
+            /** New Prob */
+            new_prob: number;
+            /** Rationale */
+            rationale: string;
+        };
+        /**
          * HypothesisSummary
          * @description Hypothesis card with current probability and breach threshold.
          */
@@ -334,6 +452,126 @@ export interface components {
              * Format: uuid
              */
             twin_id: string;
+        };
+        /**
+         * ParallelWebhookResponse
+         * @description Structured response returned by POST /api/webhooks/parallel.
+         */
+        ParallelWebhookResponse: {
+            /** Agent Run Id */
+            agent_run_id?: string | null;
+            /**
+             * Breached Hypotheses
+             * @default 0
+             */
+            breached_hypotheses: number;
+            decision?: components["schemas"]["TriageDecision"] | null;
+            /**
+             * Deduplicated
+             * @default false
+             */
+            deduplicated: boolean;
+            /** Event Id */
+            event_id?: string | null;
+            /** Severity */
+            severity?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "processed" | "duplicate" | "ignored";
+            /** Triage Status */
+            triage_status?: string | null;
+            /** Twin Slug */
+            twin_slug?: string | null;
+            /**
+             * Updated Hypotheses
+             * @default 0
+             */
+            updated_hypotheses: number;
+        };
+        /**
+         * PromoteHypothesisInput
+         * @description Initial underwriting hypothesis tracked on a newly promoted twin.
+         */
+        PromoteHypothesisInput: {
+            /**
+             * Breach Threshold
+             * @default 0.35
+             */
+            breach_threshold: number;
+            /**
+             * Category
+             * @default market
+             */
+            category: string;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /**
+             * Direction
+             * @default below
+             * @enum {string}
+             */
+            direction: "below" | "above";
+            /**
+             * Evidence Summary
+             * @default
+             */
+            evidence_summary: string;
+            /**
+             * Initial Prob
+             * @default 0.65
+             */
+            initial_prob: number;
+            /** Title */
+            title: string;
+        };
+        /**
+         * PromoteTwinRequest
+         * @description Request payload for POST /api/twins/promote.
+         */
+        PromoteTwinRequest: {
+            /** Asset Class */
+            asset_class: string;
+            /** Hypotheses */
+            hypotheses?: components["schemas"]["PromoteHypothesisInput"][];
+            /**
+             * Is Showcase
+             * @default false
+             */
+            is_showcase: boolean;
+            /** Market */
+            market: string;
+            /**
+             * Monitor Frequency
+             * @default 1d
+             * @enum {string}
+             */
+            monitor_frequency: "1h" | "6h" | "1d" | "1w";
+            /** Monitor Name */
+            monitor_name?: string | null;
+            /** Monitor Query */
+            monitor_query?: string | null;
+            /** Name */
+            name: string;
+            /** Public Address */
+            public_address?: string | null;
+            /** Public Source Urls */
+            public_source_urls?: string[];
+            /**
+             * Register Parallel Monitor
+             * @default false
+             */
+            register_parallel_monitor: boolean;
+            /** Slug */
+            slug?: string | null;
+            /** Submarket */
+            submarket?: string | null;
+            /** Thesis Summary */
+            thesis_summary: string;
         };
         /**
          * ProposedHypothesis
@@ -511,6 +749,45 @@ export interface components {
             name: string;
             /** Query */
             query: string;
+        };
+        /**
+         * TriageCitation
+         * @description Public-data source citation supporting a triage probability update.
+         */
+        TriageCitation: {
+            /**
+             * Excerpt
+             * @default
+             */
+            excerpt: string;
+            /** Published At */
+            published_at?: string | null;
+            /**
+             * Title
+             * @default
+             */
+            title: string;
+            /** Url */
+            url: string;
+        };
+        /**
+         * TriageDecision
+         * @description Structured output returned by the Shadowbook webhook triage agent.
+         */
+        TriageDecision: {
+            /** Hypothesis Updates */
+            hypothesis_updates?: components["schemas"]["HypothesisProbabilityUpdate"][];
+            /** Material Impact */
+            material_impact: boolean;
+            /** Recommended Action */
+            recommended_action: string;
+            /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "info" | "watch" | "alert" | "critical";
+            /** Summary */
+            summary: string;
         };
         /**
          * TwinDetailResponse
@@ -859,6 +1136,39 @@ export interface operations {
             };
         };
     };
+    promoteTwin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PromoteTwinRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TwinDetailResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     getTwinBySlug: {
         parameters: {
             query?: never;
@@ -886,6 +1196,61 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    runTwinDeepResearch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["DeepResearchRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeepResearchResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    receiveParallelWebhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ParallelWebhookResponse"];
                 };
             };
         };

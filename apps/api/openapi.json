@@ -20,6 +20,90 @@
         "title": "AccessStatusResponse",
         "type": "object"
       },
+      "DeepResearchRequest": {
+        "description": "Optional parameters for POST /api/twins/{slug}/deep-research.",
+        "properties": {
+          "focus_prompt": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Focus Prompt"
+          },
+          "max_results": {
+            "default": 6,
+            "maximum": 12.0,
+            "minimum": 1.0,
+            "title": "Max Results",
+            "type": "integer"
+          },
+          "search_mode": {
+            "default": "fast",
+            "enum": [
+              "turbo",
+              "fast",
+              "basic",
+              "advanced"
+            ],
+            "title": "Search Mode",
+            "type": "string"
+          }
+        },
+        "title": "DeepResearchRequest",
+        "type": "object"
+      },
+      "DeepResearchResponse": {
+        "description": "Result returned by POST /api/twins/{slug}/deep-research.",
+        "properties": {
+          "agent_run_id": {
+            "format": "uuid",
+            "title": "Agent Run Id",
+            "type": "string"
+          },
+          "breached_hypotheses": {
+            "title": "Breached Hypotheses",
+            "type": "integer"
+          },
+          "decision": {
+            "$ref": "#/components/schemas/TriageDecision"
+          },
+          "event": {
+            "$ref": "#/components/schemas/EventSummary"
+          },
+          "search_result_count": {
+            "title": "Search Result Count",
+            "type": "integer"
+          },
+          "twin": {
+            "$ref": "#/components/schemas/TwinDetailResponse"
+          },
+          "twin_slug": {
+            "title": "Twin Slug",
+            "type": "string"
+          },
+          "updated_hypotheses": {
+            "title": "Updated Hypotheses",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "twin_slug",
+          "event",
+          "decision",
+          "agent_run_id",
+          "search_result_count",
+          "updated_hypotheses",
+          "breached_hypotheses",
+          "twin"
+        ],
+        "title": "DeepResearchResponse",
+        "type": "object"
+      },
       "EventSummary": {
         "description": "Market signal or alert event on a twin timeline.",
         "properties": {
@@ -207,6 +291,42 @@
         "title": "HypothesisHistoryPoint",
         "type": "object"
       },
+      "HypothesisProbabilityUpdate": {
+        "description": "Structured probability revision for a single underwriting hypothesis.",
+        "properties": {
+          "citations": {
+            "items": {
+              "$ref": "#/components/schemas/TriageCitation"
+            },
+            "title": "Citations",
+            "type": "array"
+          },
+          "hypothesis_id": {
+            "format": "uuid",
+            "title": "Hypothesis Id",
+            "type": "string"
+          },
+          "new_prob": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "New Prob",
+            "type": "number"
+          },
+          "rationale": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Rationale",
+            "type": "string"
+          }
+        },
+        "required": [
+          "hypothesis_id",
+          "new_prob",
+          "rationale"
+        ],
+        "title": "HypothesisProbabilityUpdate",
+        "type": "object"
+      },
       "HypothesisSummary": {
         "description": "Hypothesis card with current probability and breach threshold.",
         "properties": {
@@ -348,6 +468,298 @@
           "status"
         ],
         "title": "MonitorSummary",
+        "type": "object"
+      },
+      "ParallelWebhookResponse": {
+        "description": "Structured response returned by POST /api/webhooks/parallel.",
+        "properties": {
+          "agent_run_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Run Id"
+          },
+          "breached_hypotheses": {
+            "default": 0,
+            "title": "Breached Hypotheses",
+            "type": "integer"
+          },
+          "decision": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TriageDecision"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "deduplicated": {
+            "default": false,
+            "title": "Deduplicated",
+            "type": "boolean"
+          },
+          "event_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Id"
+          },
+          "severity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Severity"
+          },
+          "status": {
+            "enum": [
+              "processed",
+              "duplicate",
+              "ignored"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "triage_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Triage Status"
+          },
+          "twin_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Twin Slug"
+          },
+          "updated_hypotheses": {
+            "default": 0,
+            "title": "Updated Hypotheses",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "ParallelWebhookResponse",
+        "type": "object"
+      },
+      "PromoteHypothesisInput": {
+        "description": "Initial underwriting hypothesis tracked on a newly promoted twin.",
+        "properties": {
+          "breach_threshold": {
+            "default": 0.35,
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Breach Threshold",
+            "type": "number"
+          },
+          "category": {
+            "default": "market",
+            "maxLength": 64,
+            "title": "Category",
+            "type": "string"
+          },
+          "description": {
+            "default": "",
+            "maxLength": 2000,
+            "title": "Description",
+            "type": "string"
+          },
+          "direction": {
+            "default": "below",
+            "enum": [
+              "below",
+              "above"
+            ],
+            "title": "Direction",
+            "type": "string"
+          },
+          "evidence_summary": {
+            "default": "",
+            "maxLength": 2000,
+            "title": "Evidence Summary",
+            "type": "string"
+          },
+          "initial_prob": {
+            "default": 0.65,
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Initial Prob",
+            "type": "number"
+          },
+          "title": {
+            "maxLength": 255,
+            "minLength": 3,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "title": "PromoteHypothesisInput",
+        "type": "object"
+      },
+      "PromoteTwinRequest": {
+        "description": "Request payload for POST /api/twins/promote.",
+        "properties": {
+          "asset_class": {
+            "maxLength": 64,
+            "minLength": 2,
+            "title": "Asset Class",
+            "type": "string"
+          },
+          "hypotheses": {
+            "items": {
+              "$ref": "#/components/schemas/PromoteHypothesisInput"
+            },
+            "maxItems": 12,
+            "title": "Hypotheses",
+            "type": "array"
+          },
+          "is_showcase": {
+            "default": false,
+            "title": "Is Showcase",
+            "type": "boolean"
+          },
+          "market": {
+            "maxLength": 128,
+            "minLength": 2,
+            "title": "Market",
+            "type": "string"
+          },
+          "monitor_frequency": {
+            "default": "1d",
+            "enum": [
+              "1h",
+              "6h",
+              "1d",
+              "1w"
+            ],
+            "title": "Monitor Frequency",
+            "type": "string"
+          },
+          "monitor_name": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Monitor Name"
+          },
+          "monitor_query": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Monitor Query"
+          },
+          "name": {
+            "maxLength": 255,
+            "minLength": 2,
+            "title": "Name",
+            "type": "string"
+          },
+          "public_address": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Address"
+          },
+          "public_source_urls": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 25,
+            "title": "Public Source Urls",
+            "type": "array"
+          },
+          "register_parallel_monitor": {
+            "default": false,
+            "title": "Register Parallel Monitor",
+            "type": "boolean"
+          },
+          "slug": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slug"
+          },
+          "submarket": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submarket"
+          },
+          "thesis_summary": {
+            "maxLength": 4000,
+            "minLength": 5,
+            "title": "Thesis Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "asset_class",
+          "market",
+          "thesis_summary"
+        ],
+        "title": "PromoteTwinRequest",
         "type": "object"
       },
       "ProposedHypothesis": {
@@ -765,6 +1177,92 @@
           "query"
         ],
         "title": "SuggestedMonitor",
+        "type": "object"
+      },
+      "TriageCitation": {
+        "description": "Public-data source citation supporting a triage probability update.",
+        "properties": {
+          "excerpt": {
+            "default": "",
+            "maxLength": 1000,
+            "title": "Excerpt",
+            "type": "string"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
+          "title": {
+            "default": "",
+            "maxLength": 300,
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "title": "TriageCitation",
+        "type": "object"
+      },
+      "TriageDecision": {
+        "description": "Structured output returned by the Shadowbook webhook triage agent.",
+        "properties": {
+          "hypothesis_updates": {
+            "items": {
+              "$ref": "#/components/schemas/HypothesisProbabilityUpdate"
+            },
+            "title": "Hypothesis Updates",
+            "type": "array"
+          },
+          "material_impact": {
+            "title": "Material Impact",
+            "type": "boolean"
+          },
+          "recommended_action": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Recommended Action",
+            "type": "string"
+          },
+          "severity": {
+            "enum": [
+              "info",
+              "watch",
+              "alert",
+              "critical"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "summary": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "severity",
+          "summary",
+          "material_impact",
+          "recommended_action"
+        ],
+        "title": "TriageDecision",
         "type": "object"
       },
       "TwinDetailResponse": {
@@ -1345,6 +1843,48 @@
         ]
       }
     },
+    "/api/twins/promote": {
+      "post": {
+        "description": "Promote a public deal or screened report into a monitored Deal Digital Twin.",
+        "operationId": "promoteTwin",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PromoteTwinRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TwinDetailResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Promote Twin",
+        "tags": [
+          "twins"
+        ]
+      }
+    },
     "/api/twins/{slug}": {
       "get": {
         "description": "Return full Deal Digital Twin detail including hypotheses, history, monitors, and events.",
@@ -1385,6 +1925,80 @@
         "summary": "Get Twin By Slug",
         "tags": [
           "twins"
+        ]
+      }
+    },
+    "/api/twins/{slug}/deep-research": {
+      "post": {
+        "description": "Run a targeted Parallel public-data search + triage refresh for a Deal Digital Twin.",
+        "operationId": "runTwinDeepResearch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeepResearchRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeepResearchResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Twin Deep Research",
+        "tags": [
+          "twins"
+        ]
+      }
+    },
+    "/api/webhooks/parallel": {
+      "post": {
+        "description": "Receive, verify, deduplicate, and triage an incoming Parallel monitor webhook event.",
+        "operationId": "receiveParallelWebhook",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ParallelWebhookResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Receive Parallel Webhook",
+        "tags": [
+          "webhooks"
         ]
       }
     }
