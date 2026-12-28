@@ -107,16 +107,19 @@ export function PromoteTwinModal({ open, onClose, onPromoted }: PromoteTwinModal
       return;
     }
 
-    const parsedUrls = sourceUrlsText
+    const rawUrls = sourceUrlsText
       .split("\n")
       .map((line) => line.trim())
       .filter(Boolean);
 
-    for (const url of parsedUrls) {
-      if (!safeExternalUrl(url)) {
+    const normalizedUrls: string[] = [];
+    for (const url of rawUrls) {
+      const safe = safeExternalUrl(url);
+      if (!safe) {
         setErrorMessage(`Public source URLs must be valid http:// or https:// URLs ("${url}").`);
         return;
       }
+      normalizedUrls.push(safe);
     }
 
     const rawInitialPct = hypInitialPct.trim();
@@ -165,7 +168,7 @@ export function PromoteTwinModal({ open, onClose, onPromoted }: PromoteTwinModal
           submarket: submarket.trim() || null,
           public_address: publicAddress.trim() || null,
           thesis_summary: trimmedThesis,
-          public_source_urls: parsedUrls,
+          public_source_urls: normalizedUrls,
           is_showcase: false,
           hypotheses,
           monitor_query: monitorQuery.trim() || null,

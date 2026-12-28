@@ -130,68 +130,82 @@ async def receive_parallel_webhook(
     external_id = (
         payload.resolved_external_id() or f"body-sha256:{hashlib.sha256(raw_body).hexdigest()}"
     )
-    existing = (
-        await db.execute(select(Event).where(Event.external_id == external_id))
-    ).scalar_one_or_none()
-    if existing is not None:
+    existing_stmt = select(Event).where(Event.external_id == external_id)
+    bind = db.get_bind()
+    if bind is not None and bind.dialect.name == "postgresql":
+        existing_stmt = existing_stmt.with_for_update()
+    existing = (await db.execute(existing_stmt)).scalar_one_or_none()
+    if existing is not None and existing.triage_status != "failed":
         return await _build_duplicate_response(db, existing)
 
     monitor: Monitor | None = None
     twin: Twin | None = None
 
-    parallel_monitor_id = payload.resolved_monitor_id()
-    if parallel_monitor_id:
-        monitor = (
-            await db.execute(
-                select(Monitor).where(Monitor.parallel_monitor_id == parallel_monitor_id)
+    if existing is not None:
+        # Allow retries to re-triage a previously failed delivery while preserving the event row.
+        event = existing
+        event.triage_status = "pending"
+        if event.twin_id is not None:
+            twin = await db.get(Twin, event.twin_id)
+        if twin is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="No matching Deal Digital Twin found for retry webhook event.",
             )
-        ).scalar_one_or_none()
-        if monitor is not None:
-            twin = await db.get(Twin, monitor.twin_id)
-
-    if twin is None and payload.twin_slug:
-        twin = (
-            await db.execute(select(Twin).where(Twin.slug == payload.twin_slug.strip()))
-        ).scalar_one_or_none()
-
-    if twin is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="No matching monitor or Deal Digital Twin found for webhook payload.",
-        )
-
-    now = utcnow()
-    if monitor is not None:
-        monitor.last_triggered_at = now
-
-    event = Event(
-        twin_id=twin.id,
-        monitor_id=monitor.id if monitor is not None else None,
-        external_id=external_id,
-        source="parallel_monitor",
-        severity=payload.severity or "info",
-        title=payload.resolved_title(),
-        summary=payload.resolved_summary(),
-        raw_payload=raw_dict,
-        citations=payload.resolved_citations(),
-        triage_status="pending",
-        occurred_at=payload.occurred_at or now,
-    )
-    db.add(event)
-    try:
-        await db.flush()
-    except IntegrityError as exc:
-        await db.rollback()
-        if external_id:
-            existing = (
-                await db.execute(select(Event).where(Event.external_id == external_id))
+    else:
+        parallel_monitor_id = payload.resolved_monitor_id()
+        if parallel_monitor_id:
+            monitor = (
+                await db.execute(
+                    select(Monitor).where(Monitor.parallel_monitor_id == parallel_monitor_id)
+                )
             ).scalar_one_or_none()
-            if existing is not None:
-                return await _build_duplicate_response(db, existing)
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Conflicting webhook event record.",
-        ) from exc
+            if monitor is not None:
+                twin = await db.get(Twin, monitor.twin_id)
+
+        if twin is None and payload.twin_slug:
+            twin = (
+                await db.execute(select(Twin).where(Twin.slug == payload.twin_slug.strip()))
+            ).scalar_one_or_none()
+
+        if twin is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="No matching monitor or Deal Digital Twin found for webhook payload.",
+            )
+
+        now = utcnow()
+        if monitor is not None:
+            monitor.last_triggered_at = now
+
+        event = Event(
+            twin_id=twin.id,
+            monitor_id=monitor.id if monitor is not None else None,
+            external_id=external_id,
+            source="parallel_monitor",
+            severity=payload.severity or "info",
+            title=payload.resolved_title(),
+            summary=payload.resolved_summary(),
+            raw_payload=raw_dict,
+            citations=payload.resolved_citations(),
+            triage_status="pending",
+            occurred_at=payload.occurred_at or now,
+        )
+        db.add(event)
+        try:
+            await db.flush()
+        except IntegrityError as exc:
+            await db.rollback()
+            if external_id:
+                existing = (
+                    await db.execute(select(Event).where(Event.external_id == external_id))
+                ).scalar_one_or_none()
+                if existing is not None:
+                    return await _build_duplicate_response(db, existing)
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Conflicting webhook event record.",
+            ) from exc
 
     try:
         triage_result = await triage_monitor_event(

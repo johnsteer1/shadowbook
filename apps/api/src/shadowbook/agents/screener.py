@@ -9,7 +9,7 @@ from collections.abc import Awaitable, Callable
 
 from pydantic_ai import Agent
 from pydantic_ai.models import Model
-from pydantic_ai.usage import UsageLimits
+from pydantic_ai.usage import RunUsage, UsageLimits
 
 from shadowbook.agents.base import build_model_settings, record_agent_run
 from shadowbook.agents.deps import ShadowDeps
@@ -114,6 +114,7 @@ async def run_public_screener(
         await on_phase("searching", "Querying Parallel public web search and primary filings...")
 
     model_settings = build_model_settings(strong=True) if isinstance(resolved_model, str) else None
+    run_usage = RunUsage()
     start = time.perf_counter()
     try:
         result = await asyncio.wait_for(
@@ -121,6 +122,7 @@ async def run_public_screener(
                 prompt,
                 deps=deps,
                 model_settings=model_settings,
+                usage=run_usage,
                 usage_limits=SCREENER_USAGE_LIMITS,
             ),
             timeout=timeout_seconds,
@@ -135,8 +137,8 @@ async def run_public_screener(
                 input_summary=input_summary,
                 output=None,
                 messages=[],
-                input_tokens=0,
-                output_tokens=0,
+                input_tokens=int(run_usage.input_tokens or 0),
+                output_tokens=int(run_usage.output_tokens or 0),
                 latency_ms=latency_ms,
                 status="failed",
                 error_message=f"{type(exc).__name__}: {exc}"[:1000],
