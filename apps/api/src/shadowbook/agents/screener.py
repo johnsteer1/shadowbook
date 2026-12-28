@@ -1,0 +1,158 @@
+"""60-Second Public Red-Team Screener Agent built with Pydantic AI."""
+
+from __future__ import annotations
+
+import contextlib
+import time
+from collections.abc import Awaitable, Callable
+
+from pydantic_ai import Agent
+from pydantic_ai.models import Model
+
+from shadowbook.agents.base import build_model_settings, record_agent_run
+from shadowbook.agents.deps import ShadowDeps
+from shadowbook.agents.tools import register_parallel_tools
+from shadowbook.config import get_settings
+from shadowbook.db.models import AgentRun
+from shadowbook.schemas.screener import ScreenerReport, ScreenerRequest
+
+SCREENER_AGENT_NAME = "public_screener"
+
+SCREENER_INSTRUCTIONS = """\
+You are Shadowbook's institutional Commercial Real Estate (CRE) Public Red-Team Screener.
+Operate STRICTLY on 100% public data: municipal building permits, zoning dockets, SEC/EDGAR
+filings, public REIT earnings commentary, CMBS special servicing notices, property tax rolls,
+utility interconnection queues, and local labor/economic releases.
+
+Workflow:
+1. Run targeted public web searches via `search_public_web` to test the deal's supply pipeline,
+   demand/tenant health, municipal/regulatory friction, capital-markets/debt distress, and public
+   REIT comps in the target submarket.
+2. If the user supplies explicit public URLs, call `extract_public_urls` on them to inspect
+   primary-source text directly.
+3. Synthesize a rigorous, skeptical red-team `ScreenerReport`:
+   - Assign `verdict` (`proceed`, `caution`, or `pass`) and `conviction_score` (0-100).
+   - List concrete `red_flags` with severity (`high`, `medium`, `low`) and verifiable `citation_url`
+     taken ONLY from tool outputs (never fabricate URLs).
+   - Propose 3-4 falsifiable `proposed_hypotheses` with calibrated `initial_prob` (0.0-1.0),
+     `breach_threshold` (0.0-1.0), `direction` (`below` or `above`), and clear `rationale`.
+   - Recommend 1-3 always-on `suggested_monitors` with concrete public-web queries and frequency.
+   - Populate `public_citations` with the exact titles, URLs, and concise excerpts from sources
+     retrieved during this run.
+If a tool reports `spend_cap_exceeded` or an upstream error, note the coverage limitation clearly
+in `thesis_summary` and lower `conviction_score` accordingly rather than fabricating evidence.
+"""
+
+PhaseCallback = Callable[[str, str], Awaitable[None]]
+
+
+def build_screener_agent(
+    model: Model | str | None = None,
+) -> Agent[ShadowDeps, ScreenerReport]:
+    """Construct the Public Red-Team Screener Pydantic AI agent with Parallel tools."""
+    resolved_model: Model | str = model if model is not None else get_settings().llm_model_strong
+    agent: Agent[ShadowDeps, ScreenerReport] = Agent(
+        resolved_model,
+        deps_type=ShadowDeps,
+        output_type=ScreenerReport,
+        instructions=SCREENER_INSTRUCTIONS,
+    )
+    return register_parallel_tools(agent)
+
+
+def build_screener_user_prompt(request: ScreenerRequest) -> str:
+    """Build a structured user prompt from a validated ScreenerRequest."""
+    lines = [
+        f"Deal / Target: {request.deal_prompt}",
+        f"Asset Class: {request.asset_class}",
+    ]
+    if request.market:
+        lines.append(f"Target Market: {request.market.strip()}")
+    if request.thesis_angle:
+        lines.append(f"Public Thesis / Angle to Red-Team: {request.thesis_angle.strip()}")
+    if request.public_urls:
+        formatted_urls = "\n".join(f"- {url}" for url in request.public_urls)
+        lines.append(f"User-Supplied Public URLs to Extract:\n{formatted_urls}")
+    lines.append(
+        "Execute a 60-second public-data red-team screen using your Parallel tools and return "
+        "the structured ScreenerReport."
+    )
+    return "\n".join(lines)
+
+
+def _model_label(model: Model | str) -> str:
+    if isinstance(model, str):
+        return model
+    model_name = getattr(model, "model_name", None)
+    if isinstance(model_name, str) and model_name:
+        return model_name
+    return type(model).__name__
+
+
+async def run_public_screener(
+    request: ScreenerRequest,
+    deps: ShadowDeps,
+    *,
+    model: Model | str | None = None,
+    on_phase: PhaseCallback | None = None,
+) -> tuple[ScreenerReport, AgentRun]:
+    """Execute the Red-Team Screener agent and persist trace + usage to agent_runs."""
+    resolved_model: Model | str = model if model is not None else deps.settings.llm_model_strong
+    label = _model_label(resolved_model)
+    agent = build_screener_agent(resolved_model)
+    prompt = build_screener_user_prompt(request)
+    input_summary = f"[{request.asset_class}] {request.deal_prompt}"
+    if request.market:
+        input_summary = f"{input_summary} ({request.market.strip()})"
+
+    if on_phase is not None:
+        await on_phase("searching", "Querying Parallel public web search and primary filings...")
+
+    model_settings = build_model_settings(strong=True) if isinstance(resolved_model, str) else None
+    start = time.perf_counter()
+    try:
+        result = await agent.run(prompt, deps=deps, model_settings=model_settings)
+    except Exception as exc:
+        latency_ms = int((time.perf_counter() - start) * 1000)
+        with contextlib.suppress(Exception):
+            await record_agent_run(
+                deps.db,
+                agent_name=SCREENER_AGENT_NAME,
+                model_name=label,
+                input_summary=input_summary,
+                output=None,
+                messages=[],
+                input_tokens=0,
+                output_tokens=0,
+                latency_ms=latency_ms,
+                status="failed",
+                error_message=f"{type(exc).__name__}: {exc}"[:1000],
+                twin_id=deps.twin_id,
+            )
+        raise
+
+    latency_ms = int((time.perf_counter() - start) * 1000)
+    if on_phase is not None:
+        await on_phase(
+            "synthesizing",
+            "Finalizing red-flag matrix, underwriting hypotheses, and public citations...",
+        )
+
+    usage = result.usage
+    input_tokens = int(usage.input_tokens or 0)
+    output_tokens = int(usage.output_tokens or 0)
+
+    agent_run = await record_agent_run(
+        deps.db,
+        agent_name=SCREENER_AGENT_NAME,
+        model_name=label,
+        input_summary=input_summary,
+        output=result.output,
+        messages=result.all_messages(),
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        latency_ms=latency_ms,
+        status="completed",
+        twin_id=deps.twin_id,
+    )
+    return result.output, agent_run

@@ -5,10 +5,12 @@ INVARIANT: All HTTP calls to api.parallel.ai MUST live exclusively in this modul
 
 from __future__ import annotations
 
+import asyncio
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
+from urllib.parse import quote
 
 import httpx
 from pydantic import BaseModel, Field
@@ -29,11 +31,25 @@ ESTIMATED_SKU_COST_USD: dict[str, float] = {
     "extract:fast": 0.005,
     "extract:advanced": 0.015,
     "monitor:create": 0.010,
+    "monitor:cancel": 0.000,
     "task:lite": 0.020,
     "task:base": 0.050,
     "task:core": 0.150,
     "task:pro": 0.500,
+    "task:status": 0.000,
+    "findall:preview": 0.020,
+    "findall:base": 0.050,
+    "findall:core": 0.150,
+    "findall:pro": 0.400,
 }
+
+
+def _sanitize_path_segment(value: str, field_name: str) -> str:
+    """Validate and URL-encode a single path segment identifier."""
+    cleaned = value.strip()
+    if not cleaned or "/" in cleaned or "\\" in cleaned or ".." in cleaned:
+        raise ValueError(f"{field_name} must be a non-empty identifier without path separators.")
+    return quote(cleaned, safe="")
 
 
 class SpendCapExceededError(RuntimeError):
@@ -87,6 +103,36 @@ class ParallelMonitorResponse(BaseModel):
     raw: dict[str, Any] = Field(default_factory=dict)
 
 
+class ParallelCancelMonitorResponse(BaseModel):
+    """Typed response from DELETE /v1/monitors/{monitor_id}."""
+
+    monitor_id: str
+    status: str = "cancelled"
+    raw: dict[str, Any] = Field(default_factory=dict)
+
+
+class ParallelTaskRunResponse(BaseModel):
+    """Typed response from POST /v1/tasks/runs and GET /v1/tasks/runs/{run_id}."""
+
+    run_id: str = ""
+    status: str = "queued"
+    processor: str = "lite"
+    output: dict[str, Any] | list[Any] | str | None = None
+    basis: list[dict[str, Any]] = Field(default_factory=list)
+    raw: dict[str, Any] = Field(default_factory=dict)
+
+
+class ParallelFindAllResponse(BaseModel):
+    """Typed response from POST /v1beta/findall/runs."""
+
+    findall_id: str = ""
+    status: str = "queued"
+    generator: str = "base"
+    match_limit: int = 10
+    matches: list[dict[str, Any]] = Field(default_factory=list)
+    raw: dict[str, Any] = Field(default_factory=dict)
+
+
 class ParallelClient:
     """Async httpx wrapper for Parallel Web Systems API with spend guard and durable accounting."""
 
@@ -100,6 +146,7 @@ class ParallelClient:
     ) -> None:
         self._settings = settings or get_settings()
         self._db = db
+        self._db_lock = asyncio.Lock()
         self._accounting_session_factory = accounting_session_factory
         self._owns_client = http_client is None
         self._http = http_client or httpx.AsyncClient(
@@ -141,7 +188,8 @@ class ParallelClient:
             async with self._accounting_session_factory() as session:
                 return await self._query_today_spend(session)
         assert self._db is not None
-        return await self._query_today_spend(self._db)
+        async with self._db_lock:
+            return await self._query_today_spend(self._db)
 
     async def _reserve_budget(
         self,
@@ -193,7 +241,8 @@ class ParallelClient:
                 return await _do_reserve(session)
 
         assert self._db is not None
-        return await _do_reserve(self._db)
+        async with self._db_lock:
+            return await _do_reserve(self._db)
 
     async def _finalize_reservation(
         self,
@@ -224,21 +273,23 @@ class ParallelClient:
             return
 
         assert self._db is not None
-        await _do_update(self._db)
+        async with self._db_lock:
+            await _do_update(self._db)
 
-    async def _post_with_accounting(
+    async def _request_with_accounting(
         self,
         *,
+        method: Literal["GET", "POST", "DELETE"],
         endpoint: str,
         sku: str,
         estimated_cost_usd: float,
         units: float,
-        payload: dict[str, Any],
+        payload: dict[str, Any] | None = None,
         twin_id: uuid.UUID | None = None,
         agent_run_id: uuid.UUID | None = None,
         metadata: dict[str, Any] | None = None,
     ) -> httpx.Response:
-        """Reserve budget, perform HTTP POST, and reconcile ledger on both success and failure."""
+        """Reserve budget, execute HTTP request, and reconcile ledger on success or failure."""
         ledger_id = await self._reserve_budget(
             endpoint=endpoint,
             sku=sku,
@@ -250,7 +301,12 @@ class ParallelClient:
         )
         start = time.perf_counter()
         try:
-            response = await self._http.post(endpoint, headers=self._headers(), json=payload)
+            if payload is not None:
+                response = await self._http.request(
+                    method, endpoint, headers=self._headers(), json=payload
+                )
+            else:
+                response = await self._http.request(method, endpoint, headers=self._headers())
         except Exception as exc:
             latency_ms = int((time.perf_counter() - start) * 1000)
             await self._finalize_reservation(
@@ -271,6 +327,31 @@ class ParallelClient:
         )
         response.raise_for_status()
         return response
+
+    async def _post_with_accounting(
+        self,
+        *,
+        endpoint: str,
+        sku: str,
+        estimated_cost_usd: float,
+        units: float,
+        payload: dict[str, Any],
+        twin_id: uuid.UUID | None = None,
+        agent_run_id: uuid.UUID | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> httpx.Response:
+        """Reserve budget, perform HTTP POST, and reconcile ledger on both success and failure."""
+        return await self._request_with_accounting(
+            method="POST",
+            endpoint=endpoint,
+            sku=sku,
+            estimated_cost_usd=estimated_cost_usd,
+            units=units,
+            payload=payload,
+            twin_id=twin_id,
+            agent_run_id=agent_run_id,
+            metadata=metadata,
+        )
 
     async def search(
         self,
@@ -386,5 +467,150 @@ class ParallelClient:
         return ParallelMonitorResponse(
             monitor_id=str(data.get("monitor_id") or data.get("id") or ""),
             status=str(data.get("status") or "active"),
+            raw=data,
+        )
+
+    async def cancel_monitor(
+        self,
+        monitor_id: str,
+        *,
+        twin_id: uuid.UUID | None = None,
+    ) -> ParallelCancelMonitorResponse:
+        """Execute DELETE /v1/monitors/{monitor_id} with ledger accounting."""
+        safe_id = _sanitize_path_segment(monitor_id, "monitor_id")
+        sku = "monitor:cancel"
+        response = await self._request_with_accounting(
+            method="DELETE",
+            endpoint=f"/v1/monitors/{safe_id}",
+            sku=sku,
+            estimated_cost_usd=ESTIMATED_SKU_COST_USD[sku],
+            units=1.0,
+            twin_id=twin_id,
+            metadata={"monitor_id": monitor_id.strip()},
+        )
+        data: dict[str, Any] = response.json() if response.content else {}
+        return ParallelCancelMonitorResponse(
+            monitor_id=str(data.get("monitor_id") or data.get("id") or monitor_id.strip()),
+            status=str(data.get("status") or "cancelled"),
+            raw=data,
+        )
+
+    async def create_task_run(
+        self,
+        input_prompt: str,
+        processor: str = "lite",
+        output_schema: dict[str, Any] | None = None,
+        twin_id: uuid.UUID | None = None,
+        agent_run_id: uuid.UUID | None = None,
+    ) -> ParallelTaskRunResponse:
+        """Execute POST /v1/tasks/runs for Parallel deep research tasks."""
+        cleaned_prompt = input_prompt.strip()
+        if not cleaned_prompt:
+            raise ValueError("input_prompt must be non-empty.")
+
+        sku = f"task:{processor}"
+        est_cost = ESTIMATED_SKU_COST_USD.get(sku, 0.050)
+        payload: dict[str, Any] = {
+            "input": cleaned_prompt,
+            "processor": processor,
+        }
+        if output_schema is not None:
+            payload["task_spec"] = {"output_schema": output_schema}
+
+        response = await self._post_with_accounting(
+            endpoint="/v1/tasks/runs",
+            sku=sku,
+            estimated_cost_usd=est_cost,
+            units=1.0,
+            payload=payload,
+            twin_id=twin_id,
+            agent_run_id=agent_run_id,
+            metadata={"processor": processor, "has_output_schema": output_schema is not None},
+        )
+        data: dict[str, Any] = response.json()
+        raw_basis = data.get("basis")
+        basis_list = raw_basis if isinstance(raw_basis, list) else []
+        return ParallelTaskRunResponse(
+            run_id=str(data.get("run_id") or data.get("id") or ""),
+            status=str(data.get("status") or "queued"),
+            processor=str(data.get("processor") or processor),
+            output=data.get("output"),
+            basis=basis_list,
+            raw=data,
+        )
+
+    async def get_task_run_result(
+        self,
+        run_id: str,
+        *,
+        twin_id: uuid.UUID | None = None,
+        agent_run_id: uuid.UUID | None = None,
+    ) -> ParallelTaskRunResponse:
+        """Execute GET /v1/tasks/runs/{run_id} to retrieve task status and output."""
+        safe_id = _sanitize_path_segment(run_id, "run_id")
+        sku = "task:status"
+        response = await self._request_with_accounting(
+            method="GET",
+            endpoint=f"/v1/tasks/runs/{safe_id}",
+            sku=sku,
+            estimated_cost_usd=ESTIMATED_SKU_COST_USD[sku],
+            units=1.0,
+            twin_id=twin_id,
+            agent_run_id=agent_run_id,
+            metadata={"run_id": run_id.strip()},
+        )
+        data: dict[str, Any] = response.json()
+        raw_basis = data.get("basis")
+        basis_list = raw_basis if isinstance(raw_basis, list) else []
+        return ParallelTaskRunResponse(
+            run_id=str(data.get("run_id") or data.get("id") or run_id.strip()),
+            status=str(data.get("status") or "running"),
+            processor=str(data.get("processor") or "lite"),
+            output=data.get("output"),
+            basis=basis_list,
+            raw=data,
+        )
+
+    async def create_findall_run(
+        self,
+        objective: str,
+        match_limit: int = 10,
+        generator: str = "base",
+        twin_id: uuid.UUID | None = None,
+        agent_run_id: uuid.UUID | None = None,
+    ) -> ParallelFindAllResponse:
+        """Execute POST /v1beta/findall/runs to discover matching public entities or filings."""
+        cleaned_objective = objective.strip()
+        if not cleaned_objective:
+            raise ValueError("objective must be non-empty.")
+        if match_limit < 1 or match_limit > 100:
+            raise ValueError("match_limit must be between 1 and 100.")
+
+        sku = f"findall:{generator}"
+        est_cost = ESTIMATED_SKU_COST_USD.get(sku, 0.050)
+        payload: dict[str, Any] = {
+            "objective": cleaned_objective,
+            "match_limit": match_limit,
+            "generator": generator,
+        }
+        response = await self._post_with_accounting(
+            endpoint="/v1beta/findall/runs",
+            sku=sku,
+            estimated_cost_usd=est_cost,
+            units=float(match_limit),
+            payload=payload,
+            twin_id=twin_id,
+            agent_run_id=agent_run_id,
+            metadata={"generator": generator, "match_limit": match_limit},
+        )
+        data: dict[str, Any] = response.json()
+        raw_matches = data.get("matches")
+        matches_list = raw_matches if isinstance(raw_matches, list) else []
+        return ParallelFindAllResponse(
+            findall_id=str(data.get("findall_id") or data.get("run_id") or data.get("id") or ""),
+            status=str(data.get("status") or "queued"),
+            generator=str(data.get("generator") or generator),
+            match_limit=int(data.get("match_limit") or match_limit),
+            matches=matches_list,
             raw=data,
         )

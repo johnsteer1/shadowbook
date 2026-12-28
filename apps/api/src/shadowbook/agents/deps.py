@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from shadowbook.config import Settings
 from shadowbook.parallel.client import ParallelClient
+
+CitationCallback = Callable[[dict[str, Any]], Awaitable[None]]
 
 
 @dataclass(slots=True)
@@ -21,3 +25,4 @@ class ShadowDeps:
     twin_id: uuid.UUID | None = None
     event_id: uuid.UUID | None = None
     agent_run_id: uuid.UUID | None = None
+    on_citation: CitationCallback | None = None

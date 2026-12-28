@@ -350,6 +350,423 @@
         "title": "MonitorSummary",
         "type": "object"
       },
+      "ProposedHypothesis": {
+        "description": "Trackable underwriting hypothesis proposed for a Deal Digital Twin.",
+        "properties": {
+          "breach_threshold": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Breach Threshold",
+            "type": "number"
+          },
+          "category": {
+            "default": "market",
+            "maxLength": 64,
+            "minLength": 2,
+            "title": "Category",
+            "type": "string"
+          },
+          "direction": {
+            "default": "below",
+            "enum": [
+              "below",
+              "above"
+            ],
+            "title": "Direction",
+            "type": "string"
+          },
+          "initial_prob": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Initial Prob",
+            "type": "number"
+          },
+          "rationale": {
+            "maxLength": 2000,
+            "minLength": 3,
+            "title": "Rationale",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 255,
+            "minLength": 3,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "initial_prob",
+          "breach_threshold",
+          "rationale"
+        ],
+        "title": "ProposedHypothesis",
+        "type": "object"
+      },
+      "PublicCitation": {
+        "description": "Verifiable public source cited by the screener agent.",
+        "properties": {
+          "excerpt": {
+            "default": "",
+            "maxLength": 1000,
+            "title": "Excerpt",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "maxLength": 2048,
+            "minLength": 4,
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "url"
+        ],
+        "title": "PublicCitation",
+        "type": "object"
+      },
+      "RecentScreenItem": {
+        "description": "Summary of a completed public screener run from agent_runs.",
+        "properties": {
+          "agent_name": {
+            "title": "Agent Name",
+            "type": "string"
+          },
+          "completed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          },
+          "estimated_cost_usd": {
+            "title": "Estimated Cost Usd",
+            "type": "number"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "input_summary": {
+            "title": "Input Summary",
+            "type": "string"
+          },
+          "input_tokens": {
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "latency_ms": {
+            "title": "Latency Ms",
+            "type": "integer"
+          },
+          "model_name": {
+            "title": "Model Name",
+            "type": "string"
+          },
+          "output_tokens": {
+            "title": "Output Tokens",
+            "type": "integer"
+          },
+          "report": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScreenerReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "started_at": {
+            "format": "date-time",
+            "title": "Started At",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "agent_name",
+          "model_name",
+          "status",
+          "input_summary",
+          "input_tokens",
+          "output_tokens",
+          "estimated_cost_usd",
+          "latency_ms",
+          "started_at"
+        ],
+        "title": "RecentScreenItem",
+        "type": "object"
+      },
+      "RecentScreensResponse": {
+        "description": "List of recent completed public screener runs.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RecentScreenItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "title": "RecentScreensResponse",
+        "type": "object"
+      },
+      "RedFlagItem": {
+        "description": "Structured public-data risk or red flag identified during screening.",
+        "properties": {
+          "citation_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Citation Url"
+          },
+          "detail": {
+            "maxLength": 2000,
+            "minLength": 2,
+            "title": "Detail",
+            "type": "string"
+          },
+          "severity": {
+            "enum": [
+              "high",
+              "medium",
+              "low"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 240,
+            "minLength": 2,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "severity",
+          "title",
+          "detail"
+        ],
+        "title": "RedFlagItem",
+        "type": "object"
+      },
+      "ScreenerReport": {
+        "description": "Structured red-team investment screening report grounded in 100% public data.",
+        "properties": {
+          "asset_class": {
+            "maxLength": 64,
+            "minLength": 2,
+            "title": "Asset Class",
+            "type": "string"
+          },
+          "conviction_score": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Conviction Score",
+            "type": "integer"
+          },
+          "deal_name": {
+            "maxLength": 255,
+            "minLength": 2,
+            "title": "Deal Name",
+            "type": "string"
+          },
+          "market": {
+            "maxLength": 128,
+            "minLength": 2,
+            "title": "Market",
+            "type": "string"
+          },
+          "proposed_hypotheses": {
+            "items": {
+              "$ref": "#/components/schemas/ProposedHypothesis"
+            },
+            "title": "Proposed Hypotheses",
+            "type": "array"
+          },
+          "public_citations": {
+            "items": {
+              "$ref": "#/components/schemas/PublicCitation"
+            },
+            "title": "Public Citations",
+            "type": "array"
+          },
+          "red_flags": {
+            "items": {
+              "$ref": "#/components/schemas/RedFlagItem"
+            },
+            "title": "Red Flags",
+            "type": "array"
+          },
+          "submarket": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submarket"
+          },
+          "suggested_monitors": {
+            "items": {
+              "$ref": "#/components/schemas/SuggestedMonitor"
+            },
+            "title": "Suggested Monitors",
+            "type": "array"
+          },
+          "thesis_summary": {
+            "maxLength": 3000,
+            "minLength": 10,
+            "title": "Thesis Summary",
+            "type": "string"
+          },
+          "verdict": {
+            "enum": [
+              "proceed",
+              "caution",
+              "pass"
+            ],
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "deal_name",
+          "asset_class",
+          "market",
+          "verdict",
+          "conviction_score",
+          "thesis_summary"
+        ],
+        "title": "ScreenerReport",
+        "type": "object"
+      },
+      "ScreenerRequest": {
+        "description": "Request payload for POST /api/screen (strictly public inputs, zero file uploads).",
+        "properties": {
+          "asset_class": {
+            "default": "Multifamily",
+            "maxLength": 64,
+            "minLength": 2,
+            "title": "Asset Class",
+            "type": "string"
+          },
+          "deal_prompt": {
+            "description": "Public property name, REIT/operator, address, or market opportunity.",
+            "maxLength": 2000,
+            "minLength": 3,
+            "title": "Deal Prompt",
+            "type": "string"
+          },
+          "market": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market"
+          },
+          "public_urls": {
+            "description": "Optional public HTTP/HTTPS URLs to extract (municipal filings, SEC links).",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "title": "Public Urls",
+            "type": "array"
+          },
+          "thesis_angle": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional public investment thesis or risk focus to red-team.",
+            "title": "Thesis Angle"
+          }
+        },
+        "required": [
+          "deal_prompt"
+        ],
+        "title": "ScreenerRequest",
+        "type": "object"
+      },
+      "SuggestedMonitor": {
+        "description": "Always-on Parallel web monitor recommended for ongoing surveillance.",
+        "properties": {
+          "frequency": {
+            "default": "1d",
+            "enum": [
+              "1h",
+              "6h",
+              "1d",
+              "1w"
+            ],
+            "title": "Frequency",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 2,
+            "title": "Name",
+            "type": "string"
+          },
+          "query": {
+            "maxLength": 1000,
+            "minLength": 3,
+            "title": "Query",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "query"
+        ],
+        "title": "SuggestedMonitor",
+        "type": "object"
+      },
       "TwinDetailResponse": {
         "description": "Full Deal Digital Twin workspace payload.",
         "properties": {
@@ -771,6 +1188,100 @@
         "summary": "Get Health",
         "tags": [
           "health"
+        ]
+      }
+    },
+    "/api/screen": {
+      "post": {
+        "description": "Stream a live 60-second public-data red-team screen over Server-Sent Events.",
+        "operationId": "screenPublicDeal",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScreenerRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Server-Sent Events stream of phase, citation, report, done, or error."
+          },
+          "401": {
+            "description": "Paid trigger requires valid Shadowbook access cookie."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Screen Public Deal",
+        "tags": [
+          "screener"
+        ]
+      }
+    },
+    "/api/screen/recent": {
+      "get": {
+        "description": "Return recent completed public screener runs (read-only, open to all visitors).",
+        "operationId": "listRecentScreens",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 10,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecentScreensResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Recent Screens",
+        "tags": [
+          "screener"
         ]
       }
     },
