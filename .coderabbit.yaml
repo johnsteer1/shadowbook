@@ -26,12 +26,29 @@ reviews:
         and proper authentication (require_paid_access) on paid endpoints.
     - path: "apps/web/**"
       instructions: |
-        Verify zero <input type="file">, strict TypeScript using generated OpenAPI types
-        (src/lib/api/schema.d.ts), institutional Zinc shadcn/ui styling, accessible controls,
-        and no direct database access or leaked secrets.
+        Act as an expert Design Engineer and review strictly against
+        `.agents/skills/design-engineer/SKILL.md` (our shared UI/UX + frontend performance
+        playbook). Specifically verify:
+        1. Invariants: zero <input type="file">, strict TypeScript using generated OpenAPI
+           types (src/lib/api/schema.d.ts), no direct database access or leaked secrets.
+        2. Perceived speed: force-dynamic pages have sibling loading.tsx skeletons or
+           <Suspense> boundaries; no accidental request waterfalls.
+        3. 60fps scroll & render perf: no full-width backdrop-blur on sticky chrome, no
+           transition-all, no high-frequency form/stream state in root layout contexts.
+        4. URL-first state: selected items, tabs, and filters sync with URL search params
+           so browser refresh preserves state.
+        5. Layout & scannability: zero giant empty voids on 1280-1440px laptop viewports,
+           executive KPI strips + semantic visual hierarchy (anti-wall-of-text),
+           tabular-nums for metrics, and accessible controls within shadcn/ui Zinc.
     - path: ".github/workflows/**"
       instructions: |
         Verify least-privilege GitHub permissions, keyless OIDC auth, secret hygiene, and
         deterministic Neon branch cleanup.
+knowledge_base:
+  code_guidelines:
+    enabled: true
+    filePatterns:
+      - ".agents/skills/design-engineer/SKILL.md"
+      - "AGENTS.md"
 chat:
   auto_reply: true

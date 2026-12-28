@@ -30,3 +30,7 @@ Run `./scripts/verify.sh` before every commit/PR. It executes:
 - `shadowbook.parallel` → may import `config`, `db`, `schemas`; never `api` or `agents`
 - `shadowbook.agents` → may import `config`, `db`, `schemas`, `parallel`; never `api`
 - `shadowbook.api` → orchestrates routes, auth, and services/agents
+
+## Design Engineering & Frontend Quality (Shared Skill)
+- **Single source of truth:** `.agents/skills/design-engineer/SKILL.md` (shared by coding agents and CI review via `.coderabbit.yaml`).
+- For **any** feature, enhancement, refactor, or bug fix touching `apps/web/**`, read and apply `.agents/skills/design-engineer/SKILL.md` before designing and again as a self-review before finishing (perceived speed / `loading.tsx`, 60fps scroll & render performance, URL-backed state, laptop layout balance, scannable hierarchy).
