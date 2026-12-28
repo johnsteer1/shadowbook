@@ -27,7 +27,7 @@ router = APIRouter(prefix="/evals", tags=["evals"])
 
 
 def _as_utc(value: datetime) -> datetime:
-    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+    return value.astimezone(UTC) if value.tzinfo is not None else value.replace(tzinfo=UTC)
 
 
 @router.get("/summary", response_model=EvalsSummaryResponse, operation_id="getEvalsSummary")
@@ -51,7 +51,10 @@ async def get_evals_summary(
         (
             await db.execute(
                 select(ApiUsageLedger)
-                .where(ApiUsageLedger.recorded_at >= cutoff)
+                .where(
+                    ApiUsageLedger.recorded_at >= cutoff,
+                    ApiUsageLedger.service != "auth_unlock_fail",
+                )
                 .order_by(ApiUsageLedger.recorded_at.asc())
             )
         )
@@ -64,6 +67,7 @@ async def get_evals_summary(
             await db.execute(
                 select(ApiUsageLedger.estimated_cost_usd).where(
                     ApiUsageLedger.service == "parallel",
+                    ApiUsageLedger.service != "auth_unlock_fail",
                     ApiUsageLedger.recorded_at >= cutoff_24h,
                 )
             )
@@ -92,7 +96,8 @@ async def get_evals_summary(
 
         total_spend += cost
         total_latency += int(entry.latency_ms)
-        if entry.status_code >= 400:
+        is_transport_failure = (entry.metadata_json or {}).get("state") == "failed"
+        if entry.status_code >= 400 or is_transport_failure:
             error_count += 1
 
         if service_key == "parallel":
@@ -172,7 +177,10 @@ async def get_evals_summary(
     total_runs = len(run_rows)
     completed_runs = sum(1 for row in run_rows if row.status in {"completed", "succeeded"})
     failed_runs = sum(1 for row in run_rows if row.status in {"failed", "error"})
-    success_rate_pct = round((completed_runs / total_runs) * 100.0, 2) if total_runs > 0 else 0.0
+    finished_runs = completed_runs + failed_runs
+    success_rate_pct = (
+        round((completed_runs / finished_runs) * 100.0, 2) if finished_runs > 0 else 0.0
+    )
     avg_cost_per_run = (
         round(sum(float(row.estimated_cost_usd) for row in run_rows) / total_runs, 6)
         if total_runs > 0

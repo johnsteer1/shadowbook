@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from shadowbook.api.routes.briefs import _as_utc as briefs_as_utc
+from shadowbook.api.routes.evals import _as_utc as evals_as_utc
+from shadowbook.api.routes.radar import _as_utc as radar_as_utc
 from shadowbook.db.models import (
     AgentRun,
     AltDataSnapshot,
@@ -500,3 +503,248 @@ async def test_permalink_briefs_resolution_and_404(
 
     not_found_uuid = await api_client.get(f"/api/briefs/{uuid.uuid4()}")
     assert not_found_uuid.status_code == 404
+
+
+async def test_evals_excludes_auth_unlock_fail_counts_transport_failures_and_running_runs(
+    api_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    now = datetime.now(tz=UTC)
+
+    db_session.add_all(
+        [
+            # Successful Parallel call
+            ApiUsageLedger(
+                service="parallel",
+                endpoint="/v1/search",
+                model_or_sku="parallel-search-pro",
+                units=1.0,
+                estimated_cost_usd=1.00,
+                latency_ms=300,
+                status_code=200,
+                metadata_json={"state": "completed"},
+                recorded_at=now - timedelta(hours=1),
+            ),
+            # Parallel transport failure (status_code=0, metadata_json.state="failed")
+            ApiUsageLedger(
+                service="parallel",
+                endpoint="/v1/search",
+                model_or_sku="parallel-search-pro",
+                units=1.0,
+                estimated_cost_usd=0.50,
+                latency_ms=100,
+                status_code=0,
+                metadata_json={"state": "failed", "error": "ConnectTimeout"},
+                recorded_at=now - timedelta(minutes=30),
+            ),
+            # Auth unlock failure row — must be excluded from all evals spend & error metrics
+            ApiUsageLedger(
+                service="auth_unlock_fail",
+                endpoint="/api/auth/unlock",
+                model_or_sku="access_code",
+                units=1.0,
+                estimated_cost_usd=0.0,
+                latency_ms=5,
+                status_code=401,
+                metadata_json={},
+                recorded_at=now - timedelta(minutes=15),
+            ),
+        ]
+    )
+
+    db_session.add_all(
+        [
+            AgentRun(
+                agent_name="screener_agent",
+                model_name="openrouter:google/gemini-4-neon",
+                status="completed",
+                input_summary="Completed run 1",
+                messages_json=[],
+                input_tokens=1000,
+                output_tokens=500,
+                estimated_cost_usd=0.20,
+                latency_ms=1200,
+                started_at=now - timedelta(hours=3),
+                completed_at=now - timedelta(hours=3) + timedelta(seconds=2),
+            ),
+            AgentRun(
+                agent_name="screener_agent",
+                model_name="openrouter:google/gemini-4-neon",
+                status="completed",
+                input_summary="Completed run 2",
+                messages_json=[],
+                input_tokens=1000,
+                output_tokens=500,
+                estimated_cost_usd=0.20,
+                latency_ms=1200,
+                started_at=now - timedelta(hours=2),
+                completed_at=now - timedelta(hours=2) + timedelta(seconds=2),
+            ),
+            AgentRun(
+                agent_name="triage_agent",
+                model_name="openrouter:deepseek/deepseek-v4.1-flash-1214",
+                status="failed",
+                input_summary="Failed run",
+                messages_json=[],
+                input_tokens=500,
+                output_tokens=100,
+                estimated_cost_usd=0.05,
+                latency_ms=400,
+                error_message="Timeout",
+                started_at=now - timedelta(hours=1),
+                completed_at=now - timedelta(hours=1) + timedelta(seconds=1),
+            ),
+            # In-flight running run must not depress success_rate_pct
+            AgentRun(
+                agent_name="research_agent",
+                model_name="openrouter:google/gemini-4-neon",
+                status="running",
+                input_summary="In-flight research run",
+                messages_json=[],
+                input_tokens=200,
+                output_tokens=0,
+                estimated_cost_usd=0.01,
+                latency_ms=0,
+                started_at=now - timedelta(minutes=2),
+                completed_at=None,
+            ),
+        ]
+    )
+    await db_session.commit()
+
+    response = await api_client.get("/api/evals/summary", params={"days": 30})
+    assert response.status_code == 200
+    payload = response.json()
+
+    spend = payload["spend"]
+    # Only the 2 parallel rows are counted; auth_unlock_fail is excluded
+    assert spend["total_calls"] == 2
+    assert spend["other_spend_usd"] == 0.0
+    assert spend["parallel_spend_usd"] == 1.5
+    assert spend["parallel_spend_24h_usd"] == 1.5
+    # Transport failure (status_code=0, state=failed) increments error_count & error_rate_pct
+    assert spend["error_count"] == 1
+    assert spend["error_rate_pct"] == 50.0
+
+    agents = payload["agents"]
+    assert agents["total_runs"] == 4
+    assert agents["completed_runs"] == 2
+    assert agents["failed_runs"] == 1
+    # Denominator is finished_runs (2 + 1 = 3), not total_runs (4)
+    assert agents["success_rate_pct"] == 66.67
+
+
+async def test_radar_entity_snapshot_count_respects_market_filter(
+    api_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    now = datetime.now(tz=UTC)
+    entity = PublicEntity(
+        slug="national-industrial-reit",
+        name="National Industrial REIT",
+        entity_type="reit",
+        ticker="NIR",
+        market="Dallas-Fort Worth",
+        website_url="https://example.com/nir",
+    )
+    db_session.add(entity)
+    await db_session.flush()
+
+    db_session.add_all(
+        [
+            AltDataSnapshot(
+                entity_id=entity.id,
+                signal_type="permits",
+                market="Dallas-Fort Worth",
+                metric_name="DFW Permits",
+                metric_value=12.0,
+                metric_unit="MSF",
+                baseline_value=10.0,
+                delta_pct=20.0,
+                captured_at=now - timedelta(days=2),
+            ),
+            AltDataSnapshot(
+                entity_id=entity.id,
+                signal_type="zoning",
+                market="Dallas-Fort Worth",
+                metric_name="DFW Zoning",
+                metric_value=5.0,
+                metric_unit="filings",
+                baseline_value=4.0,
+                delta_pct=25.0,
+                captured_at=now - timedelta(days=3),
+            ),
+            # Snapshot for the same entity in a DIFFERENT market
+            AltDataSnapshot(
+                entity_id=entity.id,
+                signal_type="permits",
+                market="Phoenix",
+                metric_name="Phoenix Permits",
+                metric_value=9.0,
+                metric_unit="MSF",
+                baseline_value=8.0,
+                delta_pct=12.5,
+                captured_at=now - timedelta(days=1),
+            ),
+        ]
+    )
+    await db_session.commit()
+
+    # Unfiltered: entity has all 3 snapshots across markets
+    all_res = await api_client.get("/api/radar")
+    assert all_res.status_code == 200
+    all_entities = {e["slug"]: e for e in all_res.json()["public_entities"]}
+    assert all_entities["national-industrial-reit"]["snapshot_count"] == 3
+
+    # Filtered to Dallas-Fort Worth: entity snapshot_count only counts the 2 DFW snapshots
+    dfw_res = await api_client.get("/api/radar", params={"market": "Dallas-Fort Worth"})
+    assert dfw_res.status_code == 200
+    dfw_entities = {e["slug"]: e for e in dfw_res.json()["public_entities"]}
+    assert dfw_entities["national-industrial-reit"]["snapshot_count"] == 2
+
+
+async def test_briefs_bounds_events_query_to_top_12_and_normalizes_utc(
+    api_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    now = datetime.now(tz=UTC)
+    twin = Twin(
+        slug="high-activity-twin",
+        name="High Activity Twin",
+        asset_class="Industrial",
+        market="Phoenix",
+        status="active",
+        thesis_summary="Twin with more than 12 historical events.",
+    )
+    db_session.add(twin)
+    await db_session.flush()
+
+    for idx in range(15):
+        db_session.add(
+            Event(
+                twin_id=twin.id,
+                source="parallel_monitor",
+                severity="info",
+                title=f"Event #{idx:02d}",
+                summary=f"Summary {idx}",
+                citations=[],
+                triage_status="triaged",
+                occurred_at=now - timedelta(hours=idx),
+            )
+        )
+    await db_session.commit()
+
+    res = await api_client.get("/api/briefs/high-activity-twin")
+    assert res.status_code == 200
+    brief = res.json()
+    assert len(brief["key_events"]) == 12
+    assert [ev["title"] for ev in brief["key_events"]] == [f"Event #{idx:02d}" for idx in range(12)]
+
+    # Verify _as_utc normalizes offset-aware non-UTC datetimes to UTC in all three routes
+    plus_five = timezone(timedelta(hours=5))
+    aware_dt = datetime(2026, 3, 15, 2, 30, 0, tzinfo=plus_five)
+    expected_utc = datetime(2026, 3, 14, 21, 30, 0, tzinfo=UTC)
+    for fn in (briefs_as_utc, radar_as_utc, evals_as_utc):
+        normalized = fn(aware_dt)
+        assert normalized == expected_utc
+        assert normalized.tzinfo == UTC

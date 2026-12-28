@@ -58,7 +58,14 @@ function formatPercent(prob: number): string {
 
 function isSafeHttpUrl(url: string | null | undefined): url is string {
   if (!url) return false;
-  return url.startsWith("https://") || url.startsWith("http://");
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
 }
 
 function hypothesisBadgeVariant(
@@ -128,7 +135,9 @@ export default async function PermalinkBriefPage({
   const hypotheses = brief.hypotheses ?? [];
   const keyEvents = brief.key_events ?? [];
   const highlights = brief.executive_highlights ?? [];
-  const sourceUrls = brief.public_source_urls ?? [];
+  const sourceUrls = (brief.public_source_urls ?? [])
+    .map((url) => url.trim())
+    .filter(isSafeHttpUrl);
 
   return (
     <article className="mx-auto max-w-4xl space-y-6">
@@ -136,7 +145,7 @@ export default async function PermalinkBriefPage({
       <div className="no-print flex flex-col gap-3 rounded-lg border border-border bg-card px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-wrap items-center gap-2">
           <Link
-            href={brief.twin_slug ? `/twins/${brief.twin_slug}` : "/"}
+            href={brief.twin_slug ? `/twins/${encodeURIComponent(brief.twin_slug)}` : "/"}
             className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
@@ -316,7 +325,7 @@ export default async function PermalinkBriefPage({
                       isSafeHttpUrl(cit.url) ? (
                         <a
                           key={`${ev.id}-cit-${idx}`}
-                          href={cit.url}
+                          href={cit.url.trim()}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="inline-flex items-center gap-1 rounded border border-border bg-background px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-accent"

@@ -75,7 +75,14 @@ function formatDateLabel(iso: string | null | undefined): string {
 
 function isSafeHttpUrl(url: string | null | undefined): url is string {
   if (!url) return false;
-  return url.startsWith("https://") || url.startsWith("http://");
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
 }
 
 function getDeltaVariant(
@@ -105,6 +112,18 @@ export function RadarDashboard({ initialData }: RadarDashboardProps) {
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const requestSeq = useRef(0);
+  const committedDataRef = useRef<RadarResponse>(initialData);
+
+  function rollbackControlsToCommitted() {
+    const committed = committedDataRef.current;
+    const committedSignalFilter = committed.signal_type_filter ?? null;
+    setSelectedSignal(committedSignalFilter);
+    setSelectedMarket(committed.market_filter ?? "");
+    setDays(committed.days);
+    if (committedSignalFilter === null) {
+      setChartMode("delta_pct");
+    }
+  }
 
   async function fetchRadar(next: {
     signalType: SignalType | null;
@@ -126,12 +145,22 @@ export function RadarDashboard({ initialData }: RadarDashboardProps) {
       });
       if (seq !== requestSeq.current) return;
       if (error || !payload) {
+        rollbackControlsToCommitted();
         setErrorMessage("Shadowbook API returned an error while refreshing radar signals.");
         return;
       }
+      committedDataRef.current = payload;
       setData(payload);
+      const nextSignalFilter = payload.signal_type_filter ?? null;
+      setSelectedSignal(nextSignalFilter);
+      setSelectedMarket(payload.market_filter ?? "");
+      setDays(payload.days);
+      if (nextSignalFilter === null) {
+        setChartMode("delta_pct");
+      }
     } catch {
       if (seq !== requestSeq.current) return;
+      rollbackControlsToCommitted();
       setErrorMessage("Unable to reach the Shadowbook API. Showing last loaded radar state.");
     } finally {
       if (seq === requestSeq.current) {
@@ -171,11 +200,14 @@ export function RadarDashboard({ initialData }: RadarDashboardProps) {
     });
   }
 
-  const effectiveChartMode = selectedSignal === null ? "delta_pct" : chartMode;
+  const committedSignal: SignalType | null = data.signal_type_filter ?? null;
+  const committedMarket: string = data.market_filter ?? "";
+  const committedDays: number = data.days;
+  const effectiveChartMode = committedSignal === null ? "delta_pct" : chartMode;
+  const series = data.series ?? [];
 
   const chartData = useMemo(() => {
-    const series = data.series ?? [];
-    if (selectedSignal !== null && effectiveChartMode === "metric_value") {
+    if (committedSignal !== null && effectiveChartMode === "metric_value") {
       return series.map((pt) => ({
         date: pt.date,
         [pt.signal_type]: pt.metric_value,
@@ -183,19 +215,40 @@ export function RadarDashboard({ initialData }: RadarDashboardProps) {
       }));
     }
 
-    const byDate = new Map<string, Record<string, string | number>>();
+    const byDate = new Map<
+      string,
+      {
+        date: string;
+        aggregates: Map<SignalType, { sum: number; count: number }>;
+      }
+    >();
     for (const pt of series) {
       if (pt.delta_pct === null || pt.delta_pct === undefined) continue;
-      const existing = byDate.get(pt.date) ?? { date: pt.date };
-      existing[pt.signal_type] = pt.delta_pct;
-      byDate.set(pt.date, existing);
+      let entry = byDate.get(pt.date);
+      if (!entry) {
+        entry = { date: pt.date, aggregates: new Map() };
+        byDate.set(pt.date, entry);
+      }
+      const prev = entry.aggregates.get(pt.signal_type) ?? { sum: 0, count: 0 };
+      prev.sum += pt.delta_pct;
+      prev.count += 1;
+      entry.aggregates.set(pt.signal_type, prev);
     }
-    return Array.from(byDate.values()).sort((a, b) => String(a.date).localeCompare(String(b.date)));
-  }, [data.series, selectedSignal, effectiveChartMode]);
+
+    return Array.from(byDate.values())
+      .map(({ date, aggregates }) => {
+        const row: Record<string, string | number> = { date };
+        for (const [sigType, { sum, count }] of aggregates.entries()) {
+          row[sigType] = Number((sum / count).toFixed(2));
+        }
+        return row;
+      })
+      .sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  }, [series, committedSignal, effectiveChartMode]);
 
   const activeSignalKeys: SignalType[] = useMemo(() => {
-    if (selectedSignal !== null) return [selectedSignal];
-    const present = new Set((data.series ?? []).map((pt) => pt.signal_type));
+    if (committedSignal !== null) return [committedSignal];
+    const present = new Set(series.map((pt) => pt.signal_type));
     const ordered: SignalType[] = [
       "permits",
       "zoning",
@@ -204,7 +257,7 @@ export function RadarDashboard({ initialData }: RadarDashboardProps) {
       "cmbs_distress",
     ];
     return ordered.filter((key) => present.has(key));
-  }, [data.series, selectedSignal]);
+  }, [series, committedSignal]);
 
   const signals = data.signals ?? [];
   const snapshots = data.recent_snapshots ?? [];
@@ -270,7 +323,8 @@ export function RadarDashboard({ initialData }: RadarDashboardProps) {
 
         <div className="flex items-center gap-3">
           <span className="text-xs text-muted-foreground tabular-nums">
-            {data.total_snapshots ?? 0} snapshots in window
+            {data.total_snapshots ?? 0} snapshots in {committedDays}d window
+            {committedMarket ? ` · ${committedMarket}` : ""}
           </span>
           <Button
             type="button"
@@ -373,7 +427,7 @@ export function RadarDashboard({ initialData }: RadarDashboardProps) {
                 {isSafeHttpUrl(sig.latest_source_url) ? (
                   <div className="border-t border-border px-4 py-2">
                     <a
-                      href={sig.latest_source_url}
+                      href={sig.latest_source_url.trim()}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground hover:text-foreground hover:underline"
@@ -394,17 +448,17 @@ export function RadarDashboard({ initialData }: RadarDashboardProps) {
         <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <CardTitle className="text-base">
-              {selectedSignal
-                ? `${SIGNAL_SHORT_LABELS[selectedSignal]} Velocity Trend`
+              {committedSignal
+                ? `${SIGNAL_SHORT_LABELS[committedSignal]} Velocity Trend`
                 : "Multi-Track Signal Velocity (% Delta vs Baseline)"}
             </CardTitle>
             <CardDescription>
-              {selectedSignal
-                ? "Chronological observations for the selected public signal track."
-                : "Normalized percentage change versus baseline across all active public alt-data tracks."}
+              {committedSignal
+                ? `Chronological observations for the selected public signal track (${committedDays}d${committedMarket ? ` · ${committedMarket}` : ""}).`
+                : `Normalized percentage change versus baseline across all active public alt-data tracks (${committedDays}d${committedMarket ? ` · ${committedMarket}` : ""}).`}
             </CardDescription>
           </div>
-          {selectedSignal !== null ? (
+          {committedSignal !== null ? (
             <div className="inline-flex rounded-md border border-border bg-muted/40 p-0.5">
               <button
                 type="button"
@@ -437,11 +491,26 @@ export function RadarDashboard({ initialData }: RadarDashboardProps) {
           {chartData.length === 0 ? (
             <div className="flex h-64 flex-col items-center justify-center rounded-md border border-dashed border-border bg-muted/20 p-6 text-center">
               <Radar className="h-6 w-6 text-muted-foreground" />
-              <p className="mt-2 text-sm font-medium">No Alt-Data Observations in Window</p>
-              <p className="mt-1 max-w-md text-xs text-muted-foreground">
-                No public alt-data snapshots matched the active filters. Expand the lookback window
-                or clear filters once municipal, SEC, and CMBS feeds populate.
-              </p>
+              {series.length > 0 ? (
+                <>
+                  <p className="mt-2 text-sm font-medium">Baseline Deltas Unavailable in Window</p>
+                  <p className="mt-1 max-w-md text-xs text-muted-foreground">
+                    Observations exist for the active filters, but none include baseline percentage
+                    deltas.{" "}
+                    {committedSignal !== null
+                      ? 'Switch the chart mode to "Raw Value" above to inspect raw observations.'
+                      : 'Select an individual signal track above and switch to "Raw Value" to inspect raw observations.'}
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p className="mt-2 text-sm font-medium">No Alt-Data Observations in Window</p>
+                  <p className="mt-1 max-w-md text-xs text-muted-foreground">
+                    No public alt-data snapshots matched the active filters. Expand the lookback
+                    window or clear filters once municipal, SEC, and CMBS feeds populate.
+                  </p>
+                </>
+              )}
             </div>
           ) : (
             <div className="h-72 w-full">
@@ -543,7 +612,7 @@ export function RadarDashboard({ initialData }: RadarDashboardProps) {
                         <td className="whitespace-nowrap py-2.5 text-right">
                           {isSafeHttpUrl(snap.source_url) ? (
                             <a
-                              href={snap.source_url}
+                              href={snap.source_url.trim()}
                               target="_blank"
                               rel="noopener noreferrer"
                               className="inline-flex items-center gap-1 font-medium text-foreground underline-offset-4 hover:underline"
@@ -578,7 +647,9 @@ export function RadarDashboard({ initialData }: RadarDashboardProps) {
           <CardContent>
             {entities.length === 0 ? (
               <div className="rounded-md border border-dashed border-border p-6 text-center text-xs text-muted-foreground">
-                No tracked public entities in the selected market.
+                {committedMarket
+                  ? `No tracked public entities in ${committedMarket}.`
+                  : "No tracked public entities in the selected market."}
               </div>
             ) : (
               <ul className="divide-y divide-border">
@@ -598,7 +669,7 @@ export function RadarDashboard({ initialData }: RadarDashboardProps) {
                       </p>
                       {isSafeHttpUrl(entity.website_url) ? (
                         <a
-                          href={entity.website_url}
+                          href={entity.website_url.trim()}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground hover:underline"

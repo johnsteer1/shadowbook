@@ -54,7 +54,7 @@ SIGNAL_TYPE_MAP: dict[str, SignalType] = {track[0]: track[0] for track in SIGNAL
 
 
 def _as_utc(value: datetime) -> datetime:
-    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+    return value.astimezone(UTC) if value.tzinfo is not None else value.replace(tzinfo=UTC)
 
 
 def _sanitize_http_url(url: str | None) -> str | None:
@@ -192,6 +192,8 @@ async def get_radar_overview(
             )
             .group_by(AltDataSnapshot.entity_id)
         )
+        if normalized_market is not None:
+            count_stmt = count_stmt.where(AltDataSnapshot.market == normalized_market)
         if signal_type is not None:
             count_stmt = count_stmt.where(AltDataSnapshot.signal_type == signal_type)
         count_rows = (await db.execute(count_stmt)).all()

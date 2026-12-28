@@ -8,7 +8,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -25,7 +25,7 @@ router = APIRouter(prefix="/briefs", tags=["briefs"])
 
 
 def _as_utc(value: datetime) -> datetime:
-    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+    return value.astimezone(UTC) if value.tzinfo is not None else value.replace(tzinfo=UTC)
 
 
 def _sanitize_http_url(url: object) -> str | None:
@@ -164,10 +164,7 @@ async def _load_twin_with_relations(
     slug: str | None = None,
     twin_id: uuid.UUID | None = None,
 ) -> Twin | None:
-    stmt = select(Twin).options(
-        selectinload(Twin.hypotheses),
-        selectinload(Twin.events),
-    )
+    stmt = select(Twin).options(selectinload(Twin.hypotheses))
     if slug is not None:
         stmt = stmt.where(Twin.slug == slug)
     elif twin_id is not None:
@@ -175,6 +172,14 @@ async def _load_twin_with_relations(
     else:
         return None
     return (await db.execute(stmt)).scalar_one_or_none()
+
+
+async def _load_recent_twin_events(
+    db: AsyncSession,
+    twin_id: uuid.UUID,
+) -> list[Event]:
+    stmt = select(Event).where(Event.twin_id == twin_id).order_by(desc(Event.occurred_at)).limit(12)
+    return list((await db.execute(stmt)).scalars().all())
 
 
 @router.get("/{brief_id}", response_model=PermalinkBriefResponse, operation_id="getPermalinkBrief")
@@ -227,18 +232,10 @@ async def get_permalink_brief(
         else []
     )
 
+    twin_events = await _load_recent_twin_events(db, twin.id) if twin is not None else []
+
     if focused_event is not None:
-        other_events = (
-            [
-                _to_brief_event(ev)
-                for ev in sorted(
-                    twin.events, key=lambda item: _as_utc(item.occurred_at), reverse=True
-                )
-                if ev.id != focused_event.id
-            ]
-            if twin is not None
-            else []
-        )
+        other_events = [_to_brief_event(ev) for ev in twin_events if ev.id != focused_event.id]
         key_events = [_to_brief_event(focused_event), *other_events[:9]]
         public_urls = _collect_public_urls(twin, key_events)
         highlights = _build_highlights(
@@ -283,10 +280,7 @@ async def get_permalink_brief(
             detail=f"Brief '{brief_id}' not found.",
         )
 
-    key_events = [
-        _to_brief_event(ev)
-        for ev in sorted(twin.events, key=lambda item: _as_utc(item.occurred_at), reverse=True)[:12]
-    ]
+    key_events = [_to_brief_event(ev) for ev in twin_events]
     public_urls = _collect_public_urls(twin, key_events)
     highlights = _build_highlights(
         twin=twin,

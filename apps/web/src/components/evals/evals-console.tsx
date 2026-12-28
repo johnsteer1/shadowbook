@@ -83,6 +83,7 @@ export function EvalsConsole({ initialData }: EvalsConsoleProps) {
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const requestSeq = useRef(0);
+  const committedDataRef = useRef<EvalsSummaryResponse>(initialData);
 
   async function refreshEvals(nextDays: number) {
     const seq = ++requestSeq.current;
@@ -94,12 +95,16 @@ export function EvalsConsole({ initialData }: EvalsConsoleProps) {
       });
       if (seq !== requestSeq.current) return;
       if (error || !payload) {
+        setDays(committedDataRef.current.days);
         setErrorMessage("Shadowbook API returned an error while loading unit economics.");
         return;
       }
+      committedDataRef.current = payload;
       setData(payload);
+      setDays(payload.days);
     } catch {
       if (seq !== requestSeq.current) return;
+      setDays(committedDataRef.current.days);
       setErrorMessage("Unable to reach Shadowbook API. Displaying last loaded snapshot.");
     } finally {
       if (seq === requestSeq.current) {
@@ -114,6 +119,7 @@ export function EvalsConsole({ initialData }: EvalsConsoleProps) {
   }
 
   const { spend, agents, calibration } = data;
+  const committedDays = data.days;
   const capPct = Math.min(100, Math.max(0, spend.parallel_cap_utilization_pct ?? 0));
   const capBarColor = capPct >= 90 ? "bg-red-600" : capPct >= 75 ? "bg-amber-500" : "bg-zinc-900";
 
@@ -199,7 +205,7 @@ export function EvalsConsole({ initialData }: EvalsConsoleProps) {
         <Card>
           <CardHeader className="pb-2">
             <CardDescription className="flex items-center justify-between text-xs uppercase tracking-wider">
-              <span>Total Spend ({days}d)</span>
+              <span>Total Spend ({committedDays}d)</span>
               <DollarSign className="h-4 w-4 text-muted-foreground" />
             </CardDescription>
             <CardTitle className="text-2xl tabular-nums">
@@ -344,7 +350,7 @@ export function EvalsConsole({ initialData }: EvalsConsoleProps) {
                 <p className="mt-2 text-sm font-medium">No API Spend Recorded Yet</p>
                 <p className="mt-1 max-w-md text-xs text-muted-foreground">
                   Spend bars will populate automatically once Parallel search/monitor calls or
-                  OpenRouter agent runs execute within the selected {days}-day window.
+                  OpenRouter agent runs execute within the selected {committedDays}-day window.
                 </p>
               </div>
             ) : (
@@ -422,7 +428,7 @@ export function EvalsConsole({ initialData }: EvalsConsoleProps) {
               </p>
               {recentFeedback.length === 0 ? (
                 <p className="text-xs text-muted-foreground">
-                  No analyst calibration feedback logged in the past {days} days.
+                  No analyst calibration feedback logged in the past {committedDays} days.
                 </p>
               ) : (
                 <ul className="space-y-2.5">
@@ -464,7 +470,7 @@ export function EvalsConsole({ initialData }: EvalsConsoleProps) {
         <CardContent>
           {recentRuns.length === 0 ? (
             <div className="rounded-md border border-dashed border-border p-6 text-center text-xs text-muted-foreground">
-              No agent runs recorded within the past {days} days.
+              No agent runs recorded within the past {committedDays} days.
             </div>
           ) : (
             <div className="overflow-x-auto">
