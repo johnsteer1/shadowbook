@@ -19,13 +19,13 @@ Usage: ./scripts/dev.sh [command] [options]
 
 Commands:
   up | start      Start local API (:$API_PORT) and Web (:$WEB_PORT) in background (default)
-  down | stop     Stop local API and Web servers
+  down | stop     Stop managed local API and Web servers
   restart         Restart both servers
   status          Show running status and URLs
   logs            Tail API and Web logs (Ctrl+C exits without stopping servers)
 
 Options:
-  --prod          Run Next.js production server (pnpm start) instead of pnpm dev
+  --prod          Build and run Next.js production server (next start) instead of next dev
 EOF
 }
 
@@ -37,35 +37,60 @@ is_pid_running() {
   [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null
 }
 
-kill_tree_and_port() {
+pid_matches_pattern() {
+  local pid="$1"
+  local pattern="$2"
+  local cmdline
+  cmdline="$(ps -p "$pid" -o command= 2>/dev/null || true)"
+  [[ -n "$cmdline" && "$cmdline" == *"$pattern"* ]]
+}
+
+stop_managed_pid() {
   local pid_file="$1"
-  local port="$2"
+  local expected_pattern="$2"
 
-  if [[ -f "$pid_file" ]]; then
-    local pid
-    pid="$(cat "$pid_file" 2>/dev/null || true)"
-    if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
-      kill "$pid" 2>/dev/null || true
-    fi
-    rm -f "$pid_file"
+  [[ -f "$pid_file" ]] || return 0
+  local pid
+  pid="$(cat "$pid_file" 2>/dev/null || true)"
+  rm -f "$pid_file"
+
+  if [[ -z "$pid" ]] || ! kill -0 "$pid" 2>/dev/null; then
+    return 0
   fi
 
-  local port_pids
-  port_pids="$(lsof -tiTCP:"$port" -sTCP:LISTEN 2>/dev/null || true)"
-  if [[ -n "$port_pids" ]]; then
-    echo "$port_pids" | xargs kill 2>/dev/null || true
-    sleep 0.5
-    port_pids="$(lsof -tiTCP:"$port" -sTCP:LISTEN 2>/dev/null || true)"
-    if [[ -n "$port_pids" ]]; then
-      echo "$port_pids" | xargs kill -9 2>/dev/null || true
-    fi
+  if ! pid_matches_pattern "$pid" "$expected_pattern"; then
+    echo "Skipping stale PID $pid (no longer matches '$expected_pattern')." >&2
+    return 0
   fi
+
+  # Gracefully terminate children first, then the parent process
+  pkill -TERM -P "$pid" 2>/dev/null || true
+  kill -TERM "$pid" 2>/dev/null || true
+
+  for _ in $(seq 1 10); do
+    if ! kill -0 "$pid" 2>/dev/null; then
+      return 0
+    fi
+    sleep 0.2
+  done
+
+  pkill -KILL -P "$pid" 2>/dev/null || true
+  kill -KILL "$pid" 2>/dev/null || true
+}
+
+port_in_use() {
+  local port="$1"
+  if command -v lsof >/dev/null 2>&1; then
+    lsof -tiTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1
+    return $?
+  fi
+  curl -sf --max-time 1 "http://127.0.0.1:$port" >/dev/null 2>&1
 }
 
 cmd_down() {
   echo "Stopping Shadowbook local servers..."
-  kill_tree_and_port "$API_PID_FILE" "$API_PORT"
-  kill_tree_and_port "$WEB_PID_FILE" "$WEB_PORT"
+  stop_managed_pid "$API_PID_FILE" "uvicorn"
+  stop_managed_pid "$WEB_PID_FILE" "next"
   echo "Stopped."
 }
 
@@ -73,11 +98,16 @@ cmd_status() {
   local api_up="stopped"
   local web_up="stopped"
 
-  if lsof -tiTCP:"$API_PORT" -sTCP:LISTEN >/dev/null 2>&1; then
+  if is_pid_running "$API_PID_FILE" && pid_matches_pattern "$(cat "$API_PID_FILE")" "uvicorn"; then
     api_up="running (http://127.0.0.1:$API_PORT)"
+  elif port_in_use "$API_PORT"; then
+    api_up="running (unmanaged listener on :$API_PORT)"
   fi
-  if lsof -tiTCP:"$WEB_PORT" -sTCP:LISTEN >/dev/null 2>&1; then
+
+  if is_pid_running "$WEB_PID_FILE" && pid_matches_pattern "$(cat "$WEB_PID_FILE")" "next"; then
     web_up="running (http://localhost:$WEB_PORT)"
+  elif port_in_use "$WEB_PORT"; then
+    web_up="running (unmanaged listener on :$WEB_PORT)"
   fi
 
   echo "API: $api_up"
@@ -91,18 +121,41 @@ cmd_logs() {
   tail -n 40 -f "$API_LOG" "$WEB_LOG"
 }
 
+resolve_env_file() {
+  if [[ -f "$ROOT_DIR/.env.local" ]]; then
+    echo "$ROOT_DIR/.env.local"
+  elif [[ -f "$ROOT_DIR/.env" ]]; then
+    echo "$ROOT_DIR/.env"
+  else
+    echo "Warning: neither .env.local nor .env found; falling back to .env.example" >&2
+    echo "$ROOT_DIR/.env.example"
+  fi
+}
+
 cmd_up() {
   local mode="${1:-dev}"
-  local env_file="$ROOT_DIR/.env.local"
-  if [[ ! -f "$env_file" ]]; then
-    env_file="$ROOT_DIR/.env.example"
-    echo "Warning: .env.local not found; falling back to .env.example" >&2
+  local env_file
+  env_file="$(resolve_env_file)"
+
+  # Stop any existing managed Shadowbook servers first
+  if is_pid_running "$API_PID_FILE" || is_pid_running "$WEB_PID_FILE"; then
+    echo "Stopping existing managed Shadowbook servers..."
+    cmd_down >/dev/null
   fi
 
-  # Clean up any stale listeners first
-  if lsof -tiTCP:"$API_PORT" -sTCP:LISTEN >/dev/null 2>&1 || lsof -tiTCP:"$WEB_PORT" -sTCP:LISTEN >/dev/null 2>&1; then
-    echo "Restarting existing listeners on ports $API_PORT/$WEB_PORT..."
-    cmd_down >/dev/null
+  # Refuse to kill unmanaged processes occupying the configured ports
+  if port_in_use "$API_PORT"; then
+    echo "ERROR: Port $API_PORT is already in use by an unmanaged process. Free it or set API_PORT." >&2
+    exit 1
+  fi
+  if port_in_use "$WEB_PORT"; then
+    echo "ERROR: Port $WEB_PORT is already in use by an unmanaged process. Free it or set WEB_PORT." >&2
+    exit 1
+  fi
+
+  if [[ "$mode" == "prod" ]]; then
+    echo "Building Next.js production bundle..."
+    (cd "$ROOT_DIR/apps/web" && pnpm build)
   fi
 
   : > "$API_LOG"
@@ -125,16 +178,21 @@ cmd_up() {
     export API_INTERNAL_URL="http://127.0.0.1:$API_PORT"
     export PORT="$WEB_PORT"
     if [[ "$mode" == "prod" ]]; then
-      nohup ./node_modules/.bin/next start --port "$WEB_PORT" >"$WEB_LOG" 2>&1 </dev/null &
+      nohup ./node_modules/.bin/next start --hostname 127.0.0.1 --port "$WEB_PORT" >"$WEB_LOG" 2>&1 </dev/null &
     else
-      nohup ./node_modules/.bin/next dev --port "$WEB_PORT" >"$WEB_LOG" 2>&1 </dev/null &
+      nohup ./node_modules/.bin/next dev --hostname 127.0.0.1 --port "$WEB_PORT" >"$WEB_LOG" 2>&1 </dev/null &
     fi
     echo $! > "$WEB_PID_FILE"
   )
 
   printf "Waiting for servers to be ready"
   local ready=0
+  local crashed=0
   for _ in $(seq 1 40); do
+    if ! is_pid_running "$API_PID_FILE" || ! is_pid_running "$WEB_PID_FILE"; then
+      crashed=1
+      break
+    fi
     if curl -sf "http://127.0.0.1:$API_PORT/api/health" >/dev/null 2>&1 \
       && curl -sf "http://127.0.0.1:$WEB_PORT/" >/dev/null 2>&1; then
       ready=1
@@ -146,8 +204,13 @@ cmd_up() {
   echo ""
 
   if [[ "$ready" -ne 1 ]]; then
-    echo "ERROR: Servers did not become ready in time. Check logs:" >&2
-    echo "  tail -n 50 $API_LOG $WEB_LOG" >&2
+    if [[ "$crashed" -eq 1 ]]; then
+      echo "ERROR: A server exited during startup. Stopping remaining processes..." >&2
+    else
+      echo "ERROR: Servers did not become ready in time. Stopping processes..." >&2
+    fi
+    cmd_down >/dev/null 2>&1 || true
+    echo "Check logs: tail -n 50 $API_LOG $WEB_LOG" >&2
     exit 1
   fi
 
@@ -158,12 +221,30 @@ cmd_up() {
   echo "  Stop: ./scripts/dev.sh down"
 }
 
-CMD="${1:-up}"
+CMD=""
 MODE="dev"
-if [[ "${2:-}" == "--prod" || "${1:-}" == "--prod" ]]; then
-  MODE="prod"
-  [[ "$CMD" == "--prod" ]] && CMD="up"
-fi
+for arg in "$@"; do
+  case "$arg" in
+    --prod)
+      MODE="prod"
+      ;;
+    up|start|down|stop|restart|status|logs|-h|--help|help)
+      if [[ -n "$CMD" ]]; then
+        echo "Unexpected extra command: $arg" >&2
+        usage
+        exit 1
+      fi
+      CMD="$arg"
+      ;;
+    *)
+      echo "Unknown option or command: $arg" >&2
+      usage
+      exit 1
+      ;;
+  esac
+done
+
+CMD="${CMD:-up}"
 
 case "$CMD" in
   up|start)
@@ -184,10 +265,5 @@ case "$CMD" in
     ;;
   -h|--help|help)
     usage
-    ;;
-  *)
-    echo "Unknown command: $CMD" >&2
-    usage
-    exit 1
     ;;
 esac
