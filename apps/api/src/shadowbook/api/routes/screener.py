@@ -205,6 +205,19 @@ async def screen_public_deal(
                 with contextlib.suppress(Exception):
                     await db.rollback()
                 raise
+            except TimeoutError:
+                logger.warning("Public red-team screener run timed out")
+                with contextlib.suppress(Exception):
+                    await db.commit()
+                await emit(
+                    "error",
+                    {
+                        "code": "screener_timeout",
+                        "message": (
+                            "Public screening timed out while synthesizing the report. Retry."
+                        ),
+                    },
+                )
             except Exception:
                 logger.exception("Public red-team screener run failed")
                 with contextlib.suppress(Exception):
