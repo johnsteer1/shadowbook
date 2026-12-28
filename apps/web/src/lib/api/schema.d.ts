@@ -84,6 +84,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/screen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Screen Public Deal
+         * @description Stream a live 60-second public-data red-team screen over Server-Sent Events.
+         */
+        post: operations["screenPublicDeal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/screen/recent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Recent Screens
+         * @description Return recent completed public screener runs (read-only, open to all visitors).
+         */
+        get: operations["listRecentScreens"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/twins": {
         parameters: {
             query?: never;
@@ -294,6 +334,183 @@ export interface components {
              * Format: uuid
              */
             twin_id: string;
+        };
+        /**
+         * ProposedHypothesis
+         * @description Trackable underwriting hypothesis proposed for a Deal Digital Twin.
+         */
+        ProposedHypothesis: {
+            /** Breach Threshold */
+            breach_threshold: number;
+            /**
+             * Category
+             * @default market
+             */
+            category: string;
+            /**
+             * Direction
+             * @default below
+             * @enum {string}
+             */
+            direction: "below" | "above";
+            /** Initial Prob */
+            initial_prob: number;
+            /** Rationale */
+            rationale: string;
+            /** Title */
+            title: string;
+        };
+        /**
+         * PublicCitation
+         * @description Verifiable public source cited by the screener agent.
+         */
+        PublicCitation: {
+            /**
+             * Excerpt
+             * @default
+             */
+            excerpt: string;
+            /** Title */
+            title: string;
+            /** Url */
+            url: string;
+        };
+        /**
+         * RecentScreenItem
+         * @description Summary of a completed public screener run from agent_runs.
+         */
+        RecentScreenItem: {
+            /** Agent Name */
+            agent_name: string;
+            /** Completed At */
+            completed_at?: string | null;
+            /** Estimated Cost Usd */
+            estimated_cost_usd: number;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Input Summary */
+            input_summary: string;
+            /** Input Tokens */
+            input_tokens: number;
+            /** Latency Ms */
+            latency_ms: number;
+            /** Model Name */
+            model_name: string;
+            /** Output Tokens */
+            output_tokens: number;
+            report?: components["schemas"]["ScreenerReport"] | null;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /** Status */
+            status: string;
+        };
+        /**
+         * RecentScreensResponse
+         * @description List of recent completed public screener runs.
+         */
+        RecentScreensResponse: {
+            /** Items */
+            items: components["schemas"]["RecentScreenItem"][];
+            /** Total */
+            total: number;
+        };
+        /**
+         * RedFlagItem
+         * @description Structured public-data risk or red flag identified during screening.
+         */
+        RedFlagItem: {
+            /** Citation Url */
+            citation_url?: string | null;
+            /** Detail */
+            detail: string;
+            /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "high" | "medium" | "low";
+            /** Title */
+            title: string;
+        };
+        /**
+         * ScreenerReport
+         * @description Structured red-team investment screening report grounded in 100% public data.
+         */
+        ScreenerReport: {
+            /** Asset Class */
+            asset_class: string;
+            /** Conviction Score */
+            conviction_score: number;
+            /** Deal Name */
+            deal_name: string;
+            /** Market */
+            market: string;
+            /** Proposed Hypotheses */
+            proposed_hypotheses?: components["schemas"]["ProposedHypothesis"][];
+            /** Public Citations */
+            public_citations?: components["schemas"]["PublicCitation"][];
+            /** Red Flags */
+            red_flags?: components["schemas"]["RedFlagItem"][];
+            /** Submarket */
+            submarket?: string | null;
+            /** Suggested Monitors */
+            suggested_monitors?: components["schemas"]["SuggestedMonitor"][];
+            /** Thesis Summary */
+            thesis_summary: string;
+            /**
+             * Verdict
+             * @enum {string}
+             */
+            verdict: "proceed" | "caution" | "pass";
+        };
+        /**
+         * ScreenerRequest
+         * @description Request payload for POST /api/screen (strictly public inputs, zero file uploads).
+         */
+        ScreenerRequest: {
+            /**
+             * Asset Class
+             * @default Multifamily
+             */
+            asset_class: string;
+            /**
+             * Deal Prompt
+             * @description Public property name, REIT/operator, address, or market opportunity.
+             */
+            deal_prompt: string;
+            /** Market */
+            market?: string | null;
+            /**
+             * Public Urls
+             * @description Optional public HTTP/HTTPS URLs to extract (municipal filings, SEC links).
+             */
+            public_urls?: string[];
+            /**
+             * Thesis Angle
+             * @description Optional public investment thesis or risk focus to red-team.
+             */
+            thesis_angle?: string | null;
+        };
+        /**
+         * SuggestedMonitor
+         * @description Always-on Parallel web monitor recommended for ongoing surveillance.
+         */
+        SuggestedMonitor: {
+            /**
+             * Frequency
+             * @default 1d
+             * @enum {string}
+             */
+            frequency: "1h" | "6h" | "1d" | "1w";
+            /** Name */
+            name: string;
+            /** Query */
+            query: string;
         };
         /**
          * TwinDetailResponse
@@ -534,6 +751,78 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HealthResponse"];
+                };
+            };
+        };
+    };
+    screenPublicDeal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScreenerRequest"];
+            };
+        };
+        responses: {
+            /** @description Server-Sent Events stream of phase, citation, report, done, or error. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                    "text/event-stream": string;
+                };
+            };
+            /** @description Paid trigger requires valid Shadowbook access cookie. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listRecentScreens: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecentScreensResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

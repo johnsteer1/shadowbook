@@ -7,6 +7,7 @@ from collections.abc import AsyncIterator
 
 import httpx
 import pytest
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from shadowbook.config import Settings, get_settings, normalize_async_database_url
@@ -41,11 +42,20 @@ async def db_session(test_settings: Settings) -> AsyncIterator[AsyncSession]:
     if not use_postgres:
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
+    else:
+        table_names = ", ".join(f'"{t}"' for t in Base.metadata.tables)
+        async with engine.begin() as conn:
+            await conn.execute(text(f"TRUNCATE TABLE {table_names} RESTART IDENTITY CASCADE"))
 
     factory = async_sessionmaker(bind=engine, class_=AsyncSession, expire_on_commit=False)
     async with factory() as session:
         yield session
         await session.rollback()
+
+    if use_postgres:
+        table_names = ", ".join(f'"{t}"' for t in Base.metadata.tables)
+        async with engine.begin() as conn:
+            await conn.execute(text(f"TRUNCATE TABLE {table_names} RESTART IDENTITY CASCADE"))
 
     await engine.dispose()
 
