@@ -515,6 +515,104 @@
         "title": "DeepResearchResponse",
         "type": "object"
       },
+      "DeliveryResult": {
+        "description": "Structured delivery outcome for Outlook Graph Mail or Microsoft Teams adapters.",
+        "properties": {
+          "card_payload": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Card Payload"
+          },
+          "channel": {
+            "enum": [
+              "email",
+              "teams"
+            ],
+            "title": "Channel",
+            "type": "string"
+          },
+          "delivered": {
+            "title": "Delivered",
+            "type": "boolean"
+          },
+          "detail": {
+            "default": "",
+            "title": "Detail",
+            "type": "string"
+          },
+          "html_preview": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Html Preview"
+          },
+          "mode": {
+            "enum": [
+              "live",
+              "dry_run"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "status_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Code"
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subject"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          },
+          "text_preview": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text Preview"
+          }
+        },
+        "required": [
+          "channel",
+          "mode",
+          "delivered",
+          "target"
+        ],
+        "title": "DeliveryResult",
+        "type": "object"
+      },
       "EvalsSummaryResponse": {
         "description": "Complete live unit economics and calibration console response.",
         "properties": {
@@ -623,6 +721,193 @@
           "occurred_at"
         ],
         "title": "EventSummary",
+        "type": "object"
+      },
+      "FeedbackConfirmationPreview": {
+        "description": "Read-only confirmation preview for a signed feedback token (Safe Links protected).",
+        "properties": {
+          "agent_run_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Run Id"
+          },
+          "already_recorded": {
+            "default": false,
+            "title": "Already Recorded",
+            "type": "boolean"
+          },
+          "channel": {
+            "title": "Channel",
+            "type": "string"
+          },
+          "confirm_url": {
+            "default": "/api/feedback/confirm",
+            "title": "Confirm Url",
+            "type": "string"
+          },
+          "event_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Id"
+          },
+          "message": {
+            "default": "Confirm feedback submission via POST.",
+            "title": "Message",
+            "type": "string"
+          },
+          "rating": {
+            "title": "Rating",
+            "type": "string"
+          },
+          "recipient": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recipient"
+          },
+          "requires_confirmation": {
+            "default": true,
+            "title": "Requires Confirmation",
+            "type": "boolean"
+          },
+          "twin_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Twin Id"
+          },
+          "valid": {
+            "default": true,
+            "title": "Valid",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "rating",
+          "channel"
+        ],
+        "title": "FeedbackConfirmationPreview",
+        "type": "object"
+      },
+      "FeedbackCreateRequest": {
+        "description": "Request body for submitting calibration feedback via signed token or web UI.",
+        "properties": {
+          "actor_label": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Label"
+          },
+          "agent_run_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Run Id"
+          },
+          "channel": {
+            "default": "web",
+            "maxLength": 32,
+            "title": "Channel",
+            "type": "string"
+          },
+          "comment": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comment"
+          },
+          "event_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Id"
+          },
+          "rating": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rating"
+          },
+          "token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token"
+          },
+          "twin_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Twin Id"
+          }
+        },
+        "title": "FeedbackCreateRequest",
         "type": "object"
       },
       "FeedbackNoteItem": {
@@ -744,6 +1029,285 @@
           }
         },
         "title": "FeedbackRatingCounts",
+        "type": "object"
+      },
+      "FeedbackResponse": {
+        "description": "Persisted human calibration feedback record.",
+        "properties": {
+          "actor_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Label"
+          },
+          "agent_run_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Run Id"
+          },
+          "channel": {
+            "title": "Channel",
+            "type": "string"
+          },
+          "comment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comment"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "deduplicated": {
+            "default": false,
+            "title": "Deduplicated",
+            "type": "boolean"
+          },
+          "event_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Id"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "message": {
+            "default": "Feedback recorded.",
+            "title": "Message",
+            "type": "string"
+          },
+          "rating": {
+            "title": "Rating",
+            "type": "string"
+          },
+          "twin_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Twin Id"
+          }
+        },
+        "required": [
+          "id",
+          "rating",
+          "channel",
+          "created_at"
+        ],
+        "title": "FeedbackResponse",
+        "type": "object"
+      },
+      "GraphMailWebhookRequest": {
+        "description": "Inbound Outlook / Microsoft Graph mail notification payload (100% public data only).",
+        "properties": {
+          "attachmentCount": {
+            "default": 0,
+            "title": "Attachmentcount",
+            "type": "integer"
+          },
+          "attachments": {
+            "items": {},
+            "title": "Attachments",
+            "type": "array"
+          },
+          "bodyPreview": {
+            "default": "",
+            "maxLength": 20000,
+            "title": "Bodypreview",
+            "type": "string"
+          },
+          "external_id": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Id"
+          },
+          "from": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From"
+          },
+          "hasAttachments": {
+            "default": false,
+            "title": "Hasattachments",
+            "type": "boolean"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "receivedDateTime": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Receiveddatetime"
+          },
+          "severity": {
+            "default": "info",
+            "enum": [
+              "info",
+              "watch",
+              "alert",
+              "critical"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "source_urls": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Source Urls",
+            "type": "array"
+          },
+          "subject": {
+            "default": "Public market briefing",
+            "maxLength": 300,
+            "title": "Subject",
+            "type": "string"
+          },
+          "twin_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Twin Id"
+          },
+          "twin_slug": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Twin Slug"
+          }
+        },
+        "title": "GraphMailWebhookRequest",
+        "type": "object"
+      },
+      "GraphMailWebhookResponse": {
+        "description": "Response returned after processing an inbound Graph Mail webhook.",
+        "properties": {
+          "accepted": {
+            "title": "Accepted",
+            "type": "boolean"
+          },
+          "deduplicated": {
+            "title": "Deduplicated",
+            "type": "boolean"
+          },
+          "event_id": {
+            "format": "uuid",
+            "title": "Event Id",
+            "type": "string"
+          },
+          "external_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Id"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "twin_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Twin Id"
+          }
+        },
+        "required": [
+          "accepted",
+          "deduplicated",
+          "event_id",
+          "message"
+        ],
+        "title": "GraphMailWebhookResponse",
         "type": "object"
       },
       "HTTPValidationError": {
@@ -963,6 +1527,67 @@
           "updated_at"
         ],
         "title": "HypothesisSummary",
+        "type": "object"
+      },
+      "JobExecutionResponse": {
+        "description": "Execution summary for scheduled delivery jobs such as daily-digest.",
+        "properties": {
+          "active_twins_count": {
+            "title": "Active Twins Count",
+            "type": "integer"
+          },
+          "breached_hypotheses_count": {
+            "title": "Breached Hypotheses Count",
+            "type": "integer"
+          },
+          "deliveries": {
+            "items": {
+              "$ref": "#/components/schemas/DeliveryResult"
+            },
+            "title": "Deliveries",
+            "type": "array"
+          },
+          "dry_run": {
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "executed_at": {
+            "format": "date-time",
+            "title": "Executed At",
+            "type": "string"
+          },
+          "job_name": {
+            "title": "Job Name",
+            "type": "string"
+          },
+          "recent_alerts_count": {
+            "title": "Recent Alerts Count",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "completed",
+              "skipped"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_name",
+          "status",
+          "dry_run",
+          "executed_at",
+          "active_twins_count",
+          "breached_hypotheses_count",
+          "recent_alerts_count",
+          "summary"
+        ],
+        "title": "JobExecutionResponse",
         "type": "object"
       },
       "MonitorSummary": {
@@ -1617,6 +2242,79 @@
           "market"
         ],
         "title": "PublicEntitySummary",
+        "type": "object"
+      },
+      "RadarRefreshResponse": {
+        "description": "Execution summary for the scheduled radar-refresh freshness and spend-headroom job.",
+        "properties": {
+          "can_run_refresh": {
+            "title": "Can Run Refresh",
+            "type": "boolean"
+          },
+          "executed_at": {
+            "format": "date-time",
+            "title": "Executed At",
+            "type": "string"
+          },
+          "job_name": {
+            "default": "radar_refresh",
+            "title": "Job Name",
+            "type": "string"
+          },
+          "parallel_daily_cap_usd": {
+            "title": "Parallel Daily Cap Usd",
+            "type": "number"
+          },
+          "parallel_headroom_usd": {
+            "title": "Parallel Headroom Usd",
+            "type": "number"
+          },
+          "parallel_spend_24h_usd": {
+            "title": "Parallel Spend 24H Usd",
+            "type": "number"
+          },
+          "signal_freshness": {
+            "items": {
+              "$ref": "#/components/schemas/SignalFreshnessSummary"
+            },
+            "title": "Signal Freshness",
+            "type": "array"
+          },
+          "stale_signal_types": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Stale Signal Types",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "completed",
+              "skipped"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "total_snapshots": {
+            "title": "Total Snapshots",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "status",
+          "executed_at",
+          "total_snapshots",
+          "parallel_spend_24h_usd",
+          "parallel_daily_cap_usd",
+          "parallel_headroom_usd",
+          "can_run_refresh",
+          "summary"
+        ],
+        "title": "RadarRefreshResponse",
         "type": "object"
       },
       "RadarResponse": {
@@ -2287,6 +2985,58 @@
         "title": "ScreenerRequest",
         "type": "object"
       },
+      "SignalFreshnessSummary": {
+        "description": "Freshness metrics for a single public alt-data signal type.",
+        "properties": {
+          "age_hours": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Age Hours"
+          },
+          "is_stale": {
+            "title": "Is Stale",
+            "type": "boolean"
+          },
+          "latest_captured_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Captured At"
+          },
+          "markets_covered": {
+            "title": "Markets Covered",
+            "type": "integer"
+          },
+          "signal_type": {
+            "title": "Signal Type",
+            "type": "string"
+          },
+          "snapshot_count": {
+            "title": "Snapshot Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "signal_type",
+          "snapshot_count",
+          "markets_covered",
+          "is_stale"
+        ],
+        "title": "SignalFreshnessSummary",
+        "type": "object"
+      },
       "SpendMetrics": {
         "description": "Live API unit economics computed from api_usage_ledger.",
         "properties": {
@@ -2388,6 +3138,228 @@
           "query"
         ],
         "title": "SuggestedMonitor",
+        "type": "object"
+      },
+      "TeamsWebhookRequest": {
+        "description": "Inbound Microsoft Teams webhook payload for Adaptive Card feedback or alert notes.",
+        "properties": {
+          "action_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "feedback",
+                  "alert_note"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action Type"
+          },
+          "actor_label": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Label"
+          },
+          "agent_run_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Run Id"
+          },
+          "comment": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comment"
+          },
+          "event_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Id"
+          },
+          "external_id": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Id"
+          },
+          "rating": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rating"
+          },
+          "severity": {
+            "default": "info",
+            "enum": [
+              "info",
+              "watch",
+              "alert",
+              "critical"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "source_urls": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Source Urls",
+            "type": "array"
+          },
+          "text": {
+            "default": "",
+            "maxLength": 10000,
+            "title": "Text",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token"
+          },
+          "twin_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Twin Id"
+          },
+          "twin_slug": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Twin Slug"
+          }
+        },
+        "title": "TeamsWebhookRequest",
+        "type": "object"
+      },
+      "TeamsWebhookResponse": {
+        "description": "Response returned after processing an inbound Microsoft Teams webhook.",
+        "properties": {
+          "accepted": {
+            "title": "Accepted",
+            "type": "boolean"
+          },
+          "deduplicated": {
+            "default": false,
+            "title": "Deduplicated",
+            "type": "boolean"
+          },
+          "event_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Id"
+          },
+          "feedback_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Feedback Id"
+          },
+          "kind": {
+            "enum": [
+              "feedback",
+              "event"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "accepted",
+          "kind",
+          "message"
+        ],
+        "title": "TeamsWebhookResponse",
         "type": "object"
       },
       "TriageCitation": {
@@ -2969,6 +3941,114 @@
         ]
       }
     },
+    "/api/feedback": {
+      "get": {
+        "description": "Read-only confirmation view for signed feedback links (Safe Links protected).\n\nValidates the HMAC token without mutating database state; callers confirm via POST.",
+        "operationId": "previewSignedFeedback",
+        "parameters": [
+          {
+            "description": "HMAC-SHA256 signed feedback token",
+            "in": "query",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "description": "HMAC-SHA256 signed feedback token",
+              "minLength": 1,
+              "title": "Token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedbackConfirmationPreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Signed Feedback",
+        "tags": [
+          "channels"
+        ]
+      },
+      "post": {
+        "description": "Persist calibration feedback via either a signed token or authenticated web UI submission.",
+        "operationId": "createFeedback",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FeedbackCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedbackResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Feedback",
+        "tags": [
+          "channels"
+        ]
+      }
+    },
+    "/api/feedback/confirm": {
+      "post": {
+        "description": "Confirm and persist a signed feedback token via HTML form POST or JSON POST.",
+        "operationId": "confirmSignedFeedback",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedbackResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Confirm Signed Feedback",
+        "tags": [
+          "channels"
+        ]
+      }
+    },
     "/api/health": {
       "get": {
         "description": "Report service and database connectivity status (503 when DB unreachable).",
@@ -2988,6 +4068,98 @@
         "summary": "Get Health",
         "tags": [
           "health"
+        ]
+      }
+    },
+    "/api/jobs/daily-digest": {
+      "post": {
+        "description": "Gather active twins, breached hypotheses, and recent alerts and dispatch digests.\n\nSafely operates in dry-run mode when Azure Graph or Teams webhook env vars are unset.",
+        "operationId": "runDailyDigestJob",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "lookback_hours",
+            "required": false,
+            "schema": {
+              "default": 24,
+              "maximum": 168,
+              "minimum": 1,
+              "title": "Lookback Hours",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobExecutionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Daily Digest Job",
+        "tags": [
+          "jobs"
+        ]
+      }
+    },
+    "/api/jobs/radar-refresh": {
+      "post": {
+        "description": "Summarize alt-data freshness per signal type and check 24h Parallel spend headroom.",
+        "operationId": "runRadarRefreshJob",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "stale_after_hours",
+            "required": false,
+            "schema": {
+              "default": 24,
+              "maximum": 720,
+              "minimum": 1,
+              "title": "Stale After Hours",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RadarRefreshResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Radar Refresh Job",
+        "tags": [
+          "jobs"
         ]
       }
     },
@@ -3373,6 +4545,48 @@
         ]
       }
     },
+    "/api/webhooks/graph-mail": {
+      "post": {
+        "description": "Ingest attachment-free public text/URL emails from Microsoft Graph into Event rows.\n\nHard invariant: any inbound email indicating attachments is rejected with HTTP 400\nwithout persisting any attachment metadata or bytes.",
+        "operationId": "ingestGraphMailWebhook",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GraphMailWebhookRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphMailWebhookResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ingest Graph Mail Webhook",
+        "tags": [
+          "channels"
+        ]
+      }
+    },
     "/api/webhooks/parallel": {
       "post": {
         "description": "Receive, verify, deduplicate, and triage an incoming Parallel monitor webhook event.",
@@ -3392,6 +4606,48 @@
         "summary": "Receive Parallel Webhook",
         "tags": [
           "webhooks"
+        ]
+      }
+    },
+    "/api/webhooks/teams": {
+      "post": {
+        "description": "Process inbound Microsoft Teams Adaptive Card feedback actions or alert notes.",
+        "operationId": "ingestTeamsWebhook",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TeamsWebhookRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamsWebhookResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ingest Teams Webhook",
+        "tags": [
+          "channels"
         ]
       }
     }

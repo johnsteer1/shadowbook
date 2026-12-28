@@ -104,6 +104,52 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/feedback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview Signed Feedback
+         * @description Read-only confirmation view for signed feedback links (Safe Links protected).
+         *
+         *     Validates the HMAC token without mutating database state; callers confirm via POST.
+         */
+        get: operations["previewSignedFeedback"];
+        put?: never;
+        /**
+         * Create Feedback
+         * @description Persist calibration feedback via either a signed token or authenticated web UI submission.
+         */
+        post: operations["createFeedback"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/feedback/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm Signed Feedback
+         * @description Confirm and persist a signed feedback token via HTML form POST or JSON POST.
+         */
+        post: operations["confirmSignedFeedback"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/health": {
         parameters: {
             query?: never;
@@ -118,6 +164,48 @@ export interface paths {
         get: operations["getHealth"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/jobs/daily-digest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Daily Digest Job
+         * @description Gather active twins, breached hypotheses, and recent alerts and dispatch digests.
+         *
+         *     Safely operates in dry-run mode when Azure Graph or Teams webhook env vars are unset.
+         */
+        post: operations["runDailyDigestJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/jobs/radar-refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Radar Refresh Job
+         * @description Summarize alt-data freshness per signal type and check 24h Parallel spend headroom.
+         */
+        post: operations["runRadarRefreshJob"];
         delete?: never;
         options?: never;
         head?: never;
@@ -264,6 +352,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/webhooks/graph-mail": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ingest Graph Mail Webhook
+         * @description Ingest attachment-free public text/URL emails from Microsoft Graph into Event rows.
+         *
+         *     Hard invariant: any inbound email indicating attachments is rejected with HTTP 400
+         *     without persisting any attachment metadata or bytes.
+         */
+        post: operations["ingestGraphMailWebhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/webhooks/parallel": {
         parameters: {
             query?: never;
@@ -278,6 +389,26 @@ export interface paths {
          * @description Receive, verify, deduplicate, and triage an incoming Parallel monitor webhook event.
          */
         post: operations["receiveParallelWebhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/webhooks/teams": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ingest Teams Webhook
+         * @description Process inbound Microsoft Teams Adaptive Card feedback actions or alert notes.
+         */
+        post: operations["ingestTeamsWebhook"];
         delete?: never;
         options?: never;
         head?: never;
@@ -570,6 +701,43 @@ export interface components {
             updated_hypotheses: number;
         };
         /**
+         * DeliveryResult
+         * @description Structured delivery outcome for Outlook Graph Mail or Microsoft Teams adapters.
+         */
+        DeliveryResult: {
+            /** Card Payload */
+            card_payload?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Channel
+             * @enum {string}
+             */
+            channel: "email" | "teams";
+            /** Delivered */
+            delivered: boolean;
+            /**
+             * Detail
+             * @default
+             */
+            detail: string;
+            /** Html Preview */
+            html_preview?: string | null;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "live" | "dry_run";
+            /** Status Code */
+            status_code?: number | null;
+            /** Subject */
+            subject?: string | null;
+            /** Target */
+            target: string;
+            /** Text Preview */
+            text_preview?: string | null;
+        };
+        /**
          * EvalsSummaryResponse
          * @description Complete live unit economics and calibration console response.
          */
@@ -616,6 +784,74 @@ export interface components {
             title: string;
             /** Triage Status */
             triage_status: string;
+            /** Twin Id */
+            twin_id?: string | null;
+        };
+        /**
+         * FeedbackConfirmationPreview
+         * @description Read-only confirmation preview for a signed feedback token (Safe Links protected).
+         */
+        FeedbackConfirmationPreview: {
+            /** Agent Run Id */
+            agent_run_id?: string | null;
+            /**
+             * Already Recorded
+             * @default false
+             */
+            already_recorded: boolean;
+            /** Channel */
+            channel: string;
+            /**
+             * Confirm Url
+             * @default /api/feedback/confirm
+             */
+            confirm_url: string;
+            /** Event Id */
+            event_id?: string | null;
+            /**
+             * Message
+             * @default Confirm feedback submission via POST.
+             */
+            message: string;
+            /** Rating */
+            rating: string;
+            /** Recipient */
+            recipient?: string | null;
+            /**
+             * Requires Confirmation
+             * @default true
+             */
+            requires_confirmation: boolean;
+            /** Twin Id */
+            twin_id?: string | null;
+            /**
+             * Valid
+             * @default true
+             */
+            valid: boolean;
+        };
+        /**
+         * FeedbackCreateRequest
+         * @description Request body for submitting calibration feedback via signed token or web UI.
+         */
+        FeedbackCreateRequest: {
+            /** Actor Label */
+            actor_label?: string | null;
+            /** Agent Run Id */
+            agent_run_id?: string | null;
+            /**
+             * Channel
+             * @default web
+             */
+            channel: string;
+            /** Comment */
+            comment?: string | null;
+            /** Event Id */
+            event_id?: string | null;
+            /** Rating */
+            rating?: string | null;
+            /** Token */
+            token?: string | null;
             /** Twin Id */
             twin_id?: string | null;
         };
@@ -679,6 +915,117 @@ export interface components {
              * @default 0
              */
             useful: number;
+        };
+        /**
+         * FeedbackResponse
+         * @description Persisted human calibration feedback record.
+         */
+        FeedbackResponse: {
+            /** Actor Label */
+            actor_label?: string | null;
+            /** Agent Run Id */
+            agent_run_id?: string | null;
+            /** Channel */
+            channel: string;
+            /** Comment */
+            comment?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Deduplicated
+             * @default false
+             */
+            deduplicated: boolean;
+            /** Event Id */
+            event_id?: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Message
+             * @default Feedback recorded.
+             */
+            message: string;
+            /** Rating */
+            rating: string;
+            /** Twin Id */
+            twin_id?: string | null;
+        };
+        /**
+         * GraphMailWebhookRequest
+         * @description Inbound Outlook / Microsoft Graph mail notification payload (100% public data only).
+         */
+        GraphMailWebhookRequest: {
+            /**
+             * Attachmentcount
+             * @default 0
+             */
+            attachmentCount: number;
+            /** Attachments */
+            attachments?: unknown[];
+            /**
+             * Bodypreview
+             * @default
+             */
+            bodyPreview: string;
+            /** External Id */
+            external_id?: string | null;
+            /** From */
+            from?: string | {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Hasattachments
+             * @default false
+             */
+            hasAttachments: boolean;
+            /** Id */
+            id?: string | null;
+            /** Receiveddatetime */
+            receivedDateTime?: string | null;
+            /**
+             * Severity
+             * @default info
+             * @enum {string}
+             */
+            severity: "info" | "watch" | "alert" | "critical";
+            /** Source Urls */
+            source_urls?: string[];
+            /**
+             * Subject
+             * @default Public market briefing
+             */
+            subject: string;
+            /** Twin Id */
+            twin_id?: string | null;
+            /** Twin Slug */
+            twin_slug?: string | null;
+        };
+        /**
+         * GraphMailWebhookResponse
+         * @description Response returned after processing an inbound Graph Mail webhook.
+         */
+        GraphMailWebhookResponse: {
+            /** Accepted */
+            accepted: boolean;
+            /** Deduplicated */
+            deduplicated: boolean;
+            /**
+             * Event Id
+             * Format: uuid
+             */
+            event_id: string;
+            /** External Id */
+            external_id?: string | null;
+            /** Message */
+            message: string;
+            /** Twin Id */
+            twin_id?: string | null;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -789,6 +1136,36 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+        };
+        /**
+         * JobExecutionResponse
+         * @description Execution summary for scheduled delivery jobs such as daily-digest.
+         */
+        JobExecutionResponse: {
+            /** Active Twins Count */
+            active_twins_count: number;
+            /** Breached Hypotheses Count */
+            breached_hypotheses_count: number;
+            /** Deliveries */
+            deliveries?: components["schemas"]["DeliveryResult"][];
+            /** Dry Run */
+            dry_run: boolean;
+            /**
+             * Executed At
+             * Format: date-time
+             */
+            executed_at: string;
+            /** Job Name */
+            job_name: string;
+            /** Recent Alerts Count */
+            recent_alerts_count: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "completed" | "skipped";
+            /** Summary */
+            summary: string;
         };
         /**
          * MonitorSummary
@@ -1062,6 +1439,43 @@ export interface components {
             website_url?: string | null;
         };
         /**
+         * RadarRefreshResponse
+         * @description Execution summary for the scheduled radar-refresh freshness and spend-headroom job.
+         */
+        RadarRefreshResponse: {
+            /** Can Run Refresh */
+            can_run_refresh: boolean;
+            /**
+             * Executed At
+             * Format: date-time
+             */
+            executed_at: string;
+            /**
+             * Job Name
+             * @default radar_refresh
+             */
+            job_name: string;
+            /** Parallel Daily Cap Usd */
+            parallel_daily_cap_usd: number;
+            /** Parallel Headroom Usd */
+            parallel_headroom_usd: number;
+            /** Parallel Spend 24H Usd */
+            parallel_spend_24h_usd: number;
+            /** Signal Freshness */
+            signal_freshness?: components["schemas"]["SignalFreshnessSummary"][];
+            /** Stale Signal Types */
+            stale_signal_types?: string[];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "completed" | "skipped";
+            /** Summary */
+            summary: string;
+            /** Total Snapshots */
+            total_snapshots: number;
+        };
+        /**
          * RadarResponse
          * @description Aggregated payload powering the 5-signal Alt-Data Radar dashboard.
          */
@@ -1305,6 +1719,24 @@ export interface components {
             thesis_angle?: string | null;
         };
         /**
+         * SignalFreshnessSummary
+         * @description Freshness metrics for a single public alt-data signal type.
+         */
+        SignalFreshnessSummary: {
+            /** Age Hours */
+            age_hours?: number | null;
+            /** Is Stale */
+            is_stale: boolean;
+            /** Latest Captured At */
+            latest_captured_at?: string | null;
+            /** Markets Covered */
+            markets_covered: number;
+            /** Signal Type */
+            signal_type: string;
+            /** Snapshot Count */
+            snapshot_count: number;
+        };
+        /**
          * SpendMetrics
          * @description Live API unit economics computed from api_usage_ledger.
          */
@@ -1382,6 +1814,71 @@ export interface components {
             name: string;
             /** Query */
             query: string;
+        };
+        /**
+         * TeamsWebhookRequest
+         * @description Inbound Microsoft Teams webhook payload for Adaptive Card feedback or alert notes.
+         */
+        TeamsWebhookRequest: {
+            /** Action Type */
+            action_type?: ("feedback" | "alert_note") | null;
+            /** Actor Label */
+            actor_label?: string | null;
+            /** Agent Run Id */
+            agent_run_id?: string | null;
+            /** Comment */
+            comment?: string | null;
+            /** Event Id */
+            event_id?: string | null;
+            /** External Id */
+            external_id?: string | null;
+            /** Rating */
+            rating?: string | null;
+            /**
+             * Severity
+             * @default info
+             * @enum {string}
+             */
+            severity: "info" | "watch" | "alert" | "critical";
+            /** Source Urls */
+            source_urls?: string[];
+            /**
+             * Text
+             * @default
+             */
+            text: string;
+            /** Title */
+            title?: string | null;
+            /** Token */
+            token?: string | null;
+            /** Twin Id */
+            twin_id?: string | null;
+            /** Twin Slug */
+            twin_slug?: string | null;
+        };
+        /**
+         * TeamsWebhookResponse
+         * @description Response returned after processing an inbound Microsoft Teams webhook.
+         */
+        TeamsWebhookResponse: {
+            /** Accepted */
+            accepted: boolean;
+            /**
+             * Deduplicated
+             * @default false
+             */
+            deduplicated: boolean;
+            /** Event Id */
+            event_id?: string | null;
+            /** Feedback Id */
+            feedback_id?: string | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "feedback" | "event";
+            /** Message */
+            message: string;
         };
         /**
          * TriageCitation
@@ -1708,6 +2205,91 @@ export interface operations {
             };
         };
     };
+    previewSignedFeedback: {
+        parameters: {
+            query: {
+                /** @description HMAC-SHA256 signed feedback token */
+                token: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedbackConfirmationPreview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    createFeedback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeedbackCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedbackResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirmSignedFeedback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedbackResponse"];
+                };
+            };
+        };
+    };
     getHealth: {
         parameters: {
             query?: never;
@@ -1724,6 +2306,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HealthResponse"];
+                };
+            };
+        };
+    };
+    runDailyDigestJob: {
+        parameters: {
+            query?: {
+                lookback_hours?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobExecutionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    runRadarRefreshJob: {
+        parameters: {
+            query?: {
+                stale_after_hours?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RadarRefreshResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -1967,6 +2611,39 @@ export interface operations {
             };
         };
     };
+    ingestGraphMailWebhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GraphMailWebhookRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GraphMailWebhookResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     receiveParallelWebhook: {
         parameters: {
             query?: never;
@@ -1983,6 +2660,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ParallelWebhookResponse"];
+                };
+            };
+        };
+    };
+    ingestTeamsWebhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TeamsWebhookRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamsWebhookResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
