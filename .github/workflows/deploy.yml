@@ -1,0 +1,124 @@
+name: Deploy to Cloud Run
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-main
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+  GCP_REGION: ${{ vars.GCP_REGION }}
+  GCP_RUNTIME_SA: ${{ vars.GCP_RUNTIME_SA }}
+  AR_REPO: shadowbook
+
+jobs:
+  deploy:
+    name: Build, Migrate & Deploy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud via WIF
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Configure Artifact Registry Docker auth
+        run: gcloud auth configure-docker "${GCP_REGION}-docker.pkg.dev" --quiet
+
+      - name: Build and push shadowbook-api image
+        run: |
+          API_IMAGE="${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${AR_REPO}/shadowbook-api:${GITHUB_SHA}"
+          docker build -f infra/Dockerfile.api -t "$API_IMAGE" -t "${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${AR_REPO}/shadowbook-api:latest" .
+          docker push "$API_IMAGE"
+          docker push "${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${AR_REPO}/shadowbook-api:latest"
+          echo "API_IMAGE=$API_IMAGE" >> "$GITHUB_ENV"
+
+      - name: Build and push shadowbook-web image
+        run: |
+          WEB_IMAGE="${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${AR_REPO}/shadowbook-web:${GITHUB_SHA}"
+          docker build -f infra/Dockerfile.web -t "$WEB_IMAGE" -t "${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${AR_REPO}/shadowbook-web:latest" .
+          docker push "$WEB_IMAGE"
+          docker push "${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${AR_REPO}/shadowbook-web:latest"
+          echo "WEB_IMAGE=$WEB_IMAGE" >> "$GITHUB_ENV"
+
+      - name: Run Alembic migrations via Cloud Run Job
+        run: |
+          gcloud run jobs deploy shadowbook-migrate \
+            --project="$GCP_PROJECT_ID" \
+            --region="$GCP_REGION" \
+            --image="$API_IMAGE" \
+            --service-account="$GCP_RUNTIME_SA" \
+            --set-secrets="DATABASE_URL=DATABASE_URL:latest" \
+            --command="uv" \
+            --args="run,alembic,upgrade,head" \
+            --max-retries=1 \
+            --task-timeout=300s
+          gcloud run jobs execute shadowbook-migrate \
+            --project="$GCP_PROJECT_ID" \
+            --region="$GCP_REGION" \
+            --wait
+
+      - name: Deploy shadowbook-api to Cloud Run
+        run: |
+          gcloud run deploy shadowbook-api \
+            --project="$GCP_PROJECT_ID" \
+            --region="$GCP_REGION" \
+            --image="$API_IMAGE" \
+            --service-account="$GCP_RUNTIME_SA" \
+            --allow-unauthenticated \
+            --port=8080 \
+            --cpu=1 \
+            --memory=1Gi \
+            --min-instances=0 \
+            --max-instances=4 \
+            --set-env-vars="ENVIRONMENT=production" \
+            --set-secrets="DATABASE_URL=DATABASE_URL:latest,OPENROUTER_API_KEY=OPENROUTER_API_KEY:latest,PARALLEL_API_KEY=PARALLEL_API_KEY:latest,LOGFIRE_TOKEN=LOGFIRE_TOKEN:latest,APP_ACCESS_CODE=APP_ACCESS_CODE:latest,WEBHOOK_SECRET=WEBHOOK_SECRET:latest"
+          API_URL="$(gcloud run services describe shadowbook-api --project="$GCP_PROJECT_ID" --region="$GCP_REGION" --format='value(status.url)')"
+          echo "API_URL=$API_URL" >> "$GITHUB_ENV"
+
+      - name: Deploy shadowbook-web to Cloud Run
+        run: |
+          gcloud run deploy shadowbook-web \
+            --project="$GCP_PROJECT_ID" \
+            --region="$GCP_REGION" \
+            --image="$WEB_IMAGE" \
+            --service-account="$GCP_RUNTIME_SA" \
+            --allow-unauthenticated \
+            --port=8080 \
+            --cpu=1 \
+            --memory=512Mi \
+            --min-instances=0 \
+            --max-instances=4 \
+            --set-env-vars="API_INTERNAL_URL=${API_URL},NODE_ENV=production"
+          WEB_URL="$(gcloud run services describe shadowbook-web --project="$GCP_PROJECT_ID" --region="$GCP_REGION" --format='value(status.url)')"
+          echo "WEB_URL=$WEB_URL" >> "$GITHUB_ENV"
+
+      - name: Update shadowbook-api CORS and PUBLIC_WEB_URL
+        run: |
+          gcloud run services update shadowbook-api \
+            --project="$GCP_PROJECT_ID" \
+            --region="$GCP_REGION" \
+            --update-env-vars="PUBLIC_WEB_URL=${WEB_URL},CORS_ORIGINS=${WEB_URL}"
+
+      - name: Smoke-test deployed Cloud Run services
+        run: |
+          echo "Checking API health..."
+          curl -fsS --retry 3 --retry-delay 5 "${API_URL}/healthz"
+          echo ""
+          echo "Checking Web -> API proxy health..."
+          curl -fsS --retry 3 --retry-delay 5 "${WEB_URL}/api/health"
+          echo ""
+          echo "Deployed Web URL: ${WEB_URL}"

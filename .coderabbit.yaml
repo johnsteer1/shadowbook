@@ -1,0 +1,37 @@
+language: en-US
+early_access: false
+reviews:
+  profile: assertive
+  request_changes_workflow: false
+  high_level_summary: true
+  poem: false
+  review_status: true
+  collapse_walkthrough: false
+  path_filters:
+    - "!**/uv.lock"
+    - "!**/pnpm-lock.yaml"
+    - "!apps/api/openapi.json"
+    - "!apps/web/src/lib/api/schema.d.ts"
+  auto_review:
+    enabled: true
+    drafts: false
+    base_branches:
+      - main
+  path_instructions:
+    - path: "apps/api/**"
+      instructions: |
+        Verify strict Python 3.12+ async SQLAlchemy 2.0 patterns, Pydantic AI textbook usage
+        (deps_type=ShadowDeps, ModelMessagesTypeAdapter, TestModel/FunctionModel in tests),
+        no FastAPI UploadFile, all api.parallel.ai HTTP calls strictly inside parallel/client.py,
+        and proper authentication (require_paid_access) on paid endpoints.
+    - path: "apps/web/**"
+      instructions: |
+        Verify zero <input type="file">, strict TypeScript using generated OpenAPI types
+        (src/lib/api/schema.d.ts), institutional Zinc shadcn/ui styling, accessible controls,
+        and no direct database access or leaked secrets.
+    - path: ".github/workflows/**"
+      instructions: |
+        Verify least-privilege GitHub permissions, keyless OIDC auth, secret hygiene, and
+        deterministic Neon branch cleanup.
+chat:
+  auto_reply: true
