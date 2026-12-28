@@ -1,0 +1,88 @@
+[project]
+name = "shadowbook-api"
+version = "0.1.0"
+description = "Shadowbook Always-On Real Estate Deal Intelligence & Alt-Data Agent API"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    "alembic>=1.14.0",
+    "asyncpg>=0.30.0",
+    "fastapi>=0.115.0",
+    "httpx>=0.28.0",
+    "logfire[fastapi,httpx]>=3.0.0",
+    "pydantic>=2.10.0",
+    "pydantic-ai-slim[openrouter]>=1.0.0",
+    "pydantic-settings>=2.7.0",
+    "sqlalchemy[asyncio]>=2.0.36",
+    "sse-starlette>=2.2.0",
+    "uvicorn[standard]>=0.34.0",
+]
+
+[dependency-groups]
+dev = [
+    "aiosqlite>=0.20.0",
+    "import-linter>=2.1",
+    "pyright>=1.1.390",
+    "pytest>=8.3.0",
+    "pytest-asyncio>=0.25.0",
+    "respx>=0.22.0",
+    "ruff>=0.9.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/shadowbook"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["src", "tests", "alembic"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "N", "UP", "B", "A", "C4", "SIM", "RUF"]
+ignore = ["B008"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["shadowbook"]
+
+[tool.pyright]
+pythonVersion = "3.12"
+typeCheckingMode = "standard"
+include = ["src", "tests"]
+exclude = ["alembic/versions"]
+venvPath = "."
+venv = ".venv"
+reportMissingTypeStubs = false
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+filterwarnings = ["ignore::DeprecationWarning"]
+
+[tool.importlinter]
+root_package = "shadowbook"
+
+[[tool.importlinter.contracts]]
+name = "Layered architecture"
+type = "layers"
+layers = [
+    "api",
+    "agents",
+    "parallel",
+    "schemas",
+    "db",
+]
+containers = ["shadowbook"]
+
+[[tool.importlinter.contracts]]
+name = "DB layer does not import API or agents"
+type = "forbidden"
+source_modules = ["shadowbook.db"]
+ignored_imports = []
+forbidden_modules = [
+    "shadowbook.api",
+    "shadowbook.agents",
+    "shadowbook.parallel",
+]

@@ -1,0 +1,93 @@
+name: PR Gate
+
+on:
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: pr-gate-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  lint-and-contracts:
+    name: lint-and-contracts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: "apps/api/uv.lock"
+
+      - name: Install Python dependencies
+        working-directory: apps/api
+        run: uv sync --frozen --dev
+
+      - name: Set up Node.js & pnpm
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install pnpm
+        run: npm install -g pnpm@12.29.0
+
+      - name: Install Web dependencies
+        working-directory: apps/web
+        run: pnpm install --frozen-lockfile
+
+      - name: Run full contract & verification suite
+        run: ./scripts/verify.sh
+
+  integration-tests:
+    name: integration-tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: "apps/api/uv.lock"
+
+      - name: Install Python dependencies
+        working-directory: apps/api
+        run: uv sync --frozen --dev
+
+      - name: Create ephemeral Neon PR branch
+        id: create_branch
+        uses: neondatabase/create-branch-action@v6
+        with:
+          project_id: ${{ vars.NEON_PROJECT_ID }}
+          branch_name: pr-${{ github.event.pull_request.number }}-${{ github.run_id }}
+          api_key: ${{ secrets.NEON_API_KEY }}
+
+      - name: Run Alembic upgrade & schema check against Neon PR branch
+        working-directory: apps/api
+        env:
+          DATABASE_URL: ${{ steps.create_branch.outputs.db_url }}
+        run: |
+          uv run alembic upgrade head
+          uv run alembic check
+
+      - name: Run pytest integration suite against Neon PR branch
+        working-directory: apps/api
+        env:
+          DATABASE_URL: ${{ steps.create_branch.outputs.db_url }}
+          SHADOWBOOK_INTEGRATION_DB: "1"
+        run: uv run pytest -v
+
+      - name: Delete ephemeral Neon PR branch
+        if: always() && steps.create_branch.outputs.branch_id != ''
+        uses: neondatabase/delete-branch-action@v3
+        with:
+          project_id: ${{ vars.NEON_PROJECT_ID }}
+          branch: ${{ steps.create_branch.outputs.branch_id }}
+          api_key: ${{ secrets.NEON_API_KEY }}
