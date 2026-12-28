@@ -143,12 +143,7 @@ export function AccessGateControl() {
 
   if (unlocked) {
     return (
-      <div className="flex shrink-0 items-center gap-2">
-        {error ? (
-          <span role="alert" className="hidden text-xs text-destructive sm:inline">
-            {error}
-          </span>
-        ) : null}
+      <div className="flex shrink-0 flex-wrap items-center justify-end gap-x-2 gap-y-1">
         <span className="inline-flex h-8 items-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 text-xs font-medium text-emerald-800">
           <Unlock className="h-3.5 w-3.5" aria-hidden="true" />
           <span className="sm:hidden">Unlocked</span>
@@ -164,6 +159,14 @@ export function AccessGateControl() {
           <Lock className="h-3.5 w-3.5" aria-hidden="true" />
           Lock
         </Button>
+        {error ? (
+          <span
+            role="alert"
+            className="max-w-[15rem] basis-full text-right text-[11px] leading-tight text-destructive sm:max-w-[11rem]"
+          >
+            {error}
+          </span>
+        ) : null}
       </div>
     );
   }

@@ -31,6 +31,8 @@ interface CollapsibleSectionProps {
   headerClassName?: string;
   /** Optional accessible label override */
   ariaLabel?: string;
+  /** Semantic heading level wrapping the toggle button (defaults to h2) */
+  headingLevel?: "h2" | "h3";
   children: React.ReactNode;
 }
 
@@ -52,12 +54,14 @@ export function CollapsibleSection({
   contentClassName,
   headerClassName,
   ariaLabel,
+  headingLevel = "h2",
   children,
 }: CollapsibleSectionProps) {
   const [uncontrolledOpen, setUncontrolledOpen] = useState(defaultOpen);
   const isControlled = controlledOpen !== undefined;
   const isOpen = isControlled ? controlledOpen : uncontrolledOpen;
   const contentId = useId();
+  const Heading = headingLevel;
 
   function handleToggle() {
     const next = !isOpen;
@@ -74,44 +78,49 @@ export function CollapsibleSection({
         className,
       )}
     >
-      <button
-        type="button"
-        onClick={handleToggle}
-        aria-expanded={isOpen}
-        aria-controls={contentId}
-        aria-label={ariaLabel}
-        className={cn(
-          "flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg px-4 py-3 text-left transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 sm:px-5",
-          isOpen && "rounded-b-none",
-          headerClassName,
-        )}
-      >
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            {icon ? <span className="shrink-0 text-zinc-700">{icon}</span> : null}
-            <span className="text-sm font-semibold tracking-tight text-foreground">{title}</span>
-            {count !== undefined ? (
-              <Badge variant="secondary" className="px-1.5 py-0 font-mono text-[11px] tabular-nums">
-                {count}
-              </Badge>
+      <Heading className="m-0">
+        <button
+          type="button"
+          onClick={handleToggle}
+          aria-expanded={isOpen}
+          aria-controls={contentId}
+          aria-label={ariaLabel}
+          className={cn(
+            "flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg px-4 py-3 text-left transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 sm:px-5",
+            isOpen && "rounded-b-none",
+            headerClassName,
+          )}
+        >
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              {icon ? <span className="shrink-0 text-zinc-700">{icon}</span> : null}
+              <span className="text-sm font-semibold tracking-tight text-foreground">{title}</span>
+              {count !== undefined ? (
+                <Badge
+                  variant="secondary"
+                  className="px-1.5 py-0 font-mono text-[11px] tabular-nums"
+                >
+                  {count}
+                </Badge>
+              ) : null}
+            </div>
+            {description ? (
+              <p className="mt-0.5 text-xs text-muted-foreground">{description}</p>
             ) : null}
           </div>
-          {description ? (
-            <p className="mt-0.5 text-xs text-muted-foreground">{description}</p>
-          ) : null}
-        </div>
 
-        <div className="flex shrink-0 items-center gap-2">
-          {meta ? <div className="flex items-center gap-1.5">{meta}</div> : null}
-          <ChevronDown
-            className={cn(
-              "h-4 w-4 text-muted-foreground transition-transform duration-150",
-              isOpen && "rotate-180",
-            )}
-            aria-hidden="true"
-          />
-        </div>
-      </button>
+          <div className="flex shrink-0 items-center gap-2">
+            {meta ? <div className="flex items-center gap-1.5">{meta}</div> : null}
+            <ChevronDown
+              className={cn(
+                "h-4 w-4 text-muted-foreground transition-transform duration-150",
+                isOpen && "rotate-180",
+              )}
+              aria-hidden="true"
+            />
+          </div>
+        </button>
+      </Heading>
 
       {isOpen ? (
         <div id={contentId} className={cn("border-t border-border p-4 sm:p-5", contentClassName)}>

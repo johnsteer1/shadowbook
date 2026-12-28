@@ -29,6 +29,7 @@ import {
   X,
 } from "lucide-react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
 interface TwinWorkspaceClientProps {
@@ -72,16 +73,58 @@ function extractErrorMessage(error: unknown): string | null {
   return null;
 }
 
+const SEVERITY_FILTER_VALUES: readonly SeverityFilter[] = [
+  "all",
+  "critical",
+  "alert",
+  "watch",
+  "info",
+];
+
+function parseSeverityFilter(
+  raw: string | null | undefined,
+  fallback: SeverityFilter,
+): SeverityFilter {
+  if (raw && (SEVERITY_FILTER_VALUES as readonly string[]).includes(raw)) {
+    return raw as SeverityFilter;
+  }
+  return fallback;
+}
+
+function syncWorkspaceUrl(nextHypothesisId: string | null, nextSeverity: SeverityFilter) {
+  if (typeof window === "undefined") return;
+  const params = new URLSearchParams(window.location.search);
+  if (nextHypothesisId) {
+    params.set("hyp", nextHypothesisId);
+  } else {
+    params.delete("hyp");
+  }
+  if (nextSeverity !== "all") {
+    params.set("severity", nextSeverity);
+  } else {
+    params.delete("severity");
+  }
+  const query = params.toString();
+  const nextUrl = `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`;
+  window.history.replaceState(null, "", nextUrl);
+}
+
 export function TwinWorkspaceClient({
   initialTwin,
   initialHypothesisId,
   initialSeverity = "all",
 }: TwinWorkspaceClientProps) {
+  const searchParams = useSearchParams();
+  const urlHypothesisId = searchParams.get("hyp");
+  const urlSeverity = searchParams.get("severity");
+
   const [twin, setTwin] = useState<ApiSchemas["TwinDetailResponse"]>(initialTwin);
   const [selectedHypothesisId, setSelectedHypothesisId] = useState<string | null>(() =>
-    resolveInitialHypothesisId(initialTwin, initialHypothesisId),
+    resolveInitialHypothesisId(initialTwin, urlHypothesisId ?? initialHypothesisId),
   );
-  const [severityFilter, setSeverityFilter] = useState<SeverityFilter>(initialSeverity);
+  const [severityFilter, setSeverityFilter] = useState<SeverityFilter>(() =>
+    parseSeverityFilter(urlSeverity, initialSeverity),
+  );
   const [focusPrompt, setFocusPrompt] = useState("");
   const [researchBusy, setResearchBusy] = useState(false);
   const [researchError, setResearchError] = useState<string | null>(null);
@@ -97,26 +140,24 @@ export function TwinWorkspaceClient({
     };
   }, []);
 
-  // URL-backed workspace state: ?hyp=<id>&severity=<level>
+  // Sync selection from the URL so Back/Forward restores hypothesis & severity filters.
   useEffect(() => {
-    if (typeof window === "undefined") return;
-    const url = new URL(window.location.href);
-    if (selectedHypothesisId) {
-      url.searchParams.set("hyp", selectedHypothesisId);
-    } else {
-      url.searchParams.delete("hyp");
-    }
-    if (severityFilter !== "all") {
-      url.searchParams.set("severity", severityFilter);
-    } else {
-      url.searchParams.delete("severity");
-    }
-    const next = `${url.pathname}${url.search}${url.hash}`;
-    const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-    if (next !== current) {
-      window.history.replaceState(null, "", next);
-    }
-  }, [selectedHypothesisId, severityFilter]);
+    setSelectedHypothesisId(resolveInitialHypothesisId(twin, urlHypothesisId));
+  }, [twin, urlHypothesisId]);
+
+  useEffect(() => {
+    setSeverityFilter(parseSeverityFilter(urlSeverity, "all"));
+  }, [urlSeverity]);
+
+  function handleSelectHypothesis(id: string) {
+    setSelectedHypothesisId(id);
+    syncWorkspaceUrl(id, severityFilter);
+  }
+
+  function handleSeverityChange(level: SeverityFilter) {
+    setSeverityFilter(level);
+    syncWorkspaceUrl(selectedHypothesisId, level);
+  }
 
   const hypotheses = twin.hypotheses ?? [];
   const monitors = twin.monitors ?? [];
@@ -220,14 +261,6 @@ export function TwinWorkspaceClient({
         updatedHypotheses: data.updated_hypotheses,
         breachedHypotheses: data.breached_hypotheses,
       });
-
-      const nextHypotheses = data.twin.hypotheses ?? [];
-      if (
-        !selectedHypothesisId ||
-        !nextHypotheses.some((item) => item.id === selectedHypothesisId)
-      ) {
-        setSelectedHypothesisId(getDefaultHypothesisId(data.twin));
-      }
     } catch (err) {
       if (controller.signal.aborted || (err instanceof DOMException && err.name === "AbortError")) {
         return;
@@ -468,20 +501,20 @@ export function TwinWorkspaceClient({
           <HypothesisGaugeList
             hypotheses={hypotheses}
             selectedHypothesisId={selectedHypothesisId}
-            onSelectHypothesis={setSelectedHypothesisId}
+            onSelectHypothesis={handleSelectHypothesis}
           />
           <ProbabilityHistoryChart
             hypotheses={hypotheses}
             selectedHypothesisId={selectedHypothesisId}
-            onSelectHypothesis={setSelectedHypothesisId}
+            onSelectHypothesis={handleSelectHypothesis}
           />
         </div>
 
-        <div className="min-w-0 space-y-4 lg:sticky lg:top-20 lg:col-span-5 lg:self-start">
+        <div className="min-w-0 space-y-4 lg:sticky lg:top-20 lg:col-span-5 lg:max-h-[calc(100vh-6rem)] lg:self-start lg:overflow-y-auto">
           <EventTimeline
             events={events}
             severityFilter={severityFilter}
-            onSeverityChange={setSeverityFilter}
+            onSeverityChange={handleSeverityChange}
           />
           <MonitorsPanel monitors={monitors} />
         </div>

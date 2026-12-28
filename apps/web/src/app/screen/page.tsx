@@ -11,7 +11,7 @@ async function loadInitialRecentScreens(): Promise<InitialRecentScreensResult> {
   try {
     const client = createServerApiClient();
     const { data, error } = await client.GET("/api/screen/recent", {
-      params: { query: { limit: 8 } },
+      params: { query: { limit: 25 } },
     });
     if (error || !data) {
       return {

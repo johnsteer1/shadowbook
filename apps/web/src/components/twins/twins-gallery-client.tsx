@@ -17,8 +17,8 @@ import {
   ShieldAlert,
 } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useEffect, useMemo, useState } from "react";
 
 export type TwinSortMode = "risk" | "updated";
 
@@ -50,7 +50,7 @@ function syncGalleryUrl(assetClass: string, sort: TwinSortMode) {
   }
   const query = params.toString();
   const nextUrl = `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`;
-  window.history.replaceState(window.history.state, "", nextUrl);
+  window.history.replaceState(null, "", nextUrl);
 }
 
 export function TwinsGalleryClient({
@@ -59,10 +59,21 @@ export function TwinsGalleryClient({
   initialSort = "risk",
 }: TwinsGalleryClientProps) {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const [twins, setTwins] = useState<ApiSchemas["TwinSummary"][]>(initialTwins);
   const [selectedAssetClass, setSelectedAssetClass] = useState<string>(initialAssetClass);
   const [sortBy, setSortBy] = useState<TwinSortMode>(initialSort);
   const [modalOpen, setModalOpen] = useState(false);
+
+  const urlAsset = searchParams.get("asset");
+  const urlSort = searchParams.get("sort");
+
+  // Sync filter state from the URL so Back/Forward restores the exact gallery view.
+  useEffect(() => {
+    const trimmedAsset = urlAsset?.trim();
+    setSelectedAssetClass(trimmedAsset ? trimmedAsset : "ALL");
+    setSortBy(urlSort === "updated" ? "updated" : "risk");
+  }, [urlAsset, urlSort]);
 
   const assetClasses = useMemo(() => {
     const counts = new Map<string, number>();
@@ -242,18 +253,13 @@ export function TwinsGalleryClient({
       {/* Asset-Class Filter Pills + Sort Toggle + Promote Deal Action */}
       {twins.length > 0 && (
         <section className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <div
-            className="flex flex-wrap items-center gap-2"
-            role="tablist"
-            aria-label="Asset class filter"
-          >
+          <fieldset className="flex flex-wrap items-center gap-2" aria-label="Asset class filter">
             <button
               type="button"
-              role="tab"
-              aria-selected={selectedAssetClass === "ALL"}
+              aria-pressed={selectedAssetClass === "ALL"}
               onClick={() => handleAssetClassChange("ALL")}
               className={cn(
-                "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 selectedAssetClass === "ALL"
                   ? "border-primary bg-primary text-primary-foreground"
                   : "border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground",
@@ -267,11 +273,10 @@ export function TwinsGalleryClient({
               <button
                 key={assetClass}
                 type="button"
-                role="tab"
-                aria-selected={selectedAssetClass === assetClass}
+                aria-pressed={selectedAssetClass === assetClass}
                 onClick={() => handleAssetClassChange(assetClass)}
                 className={cn(
-                  "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                   selectedAssetClass === assetClass
                     ? "border-primary bg-primary text-primary-foreground"
                     : "border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground",
@@ -281,7 +286,7 @@ export function TwinsGalleryClient({
                 <span className="tabular-nums opacity-80">{count}</span>
               </button>
             ))}
-          </div>
+          </fieldset>
 
           <div className="flex flex-wrap items-center gap-2">
             <fieldset

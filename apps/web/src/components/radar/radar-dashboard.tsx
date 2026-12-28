@@ -17,7 +17,8 @@ import {
   Radar,
   RefreshCw,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CartesianGrid,
   Legend,
@@ -36,6 +37,47 @@ const DAY_OPTIONS = [30, 90, 180, 365] as const;
 const DEFAULT_DAYS = 90;
 const SNAPSHOT_PREVIEW_COUNT = 8;
 const ENTITY_PREVIEW_COUNT = 6;
+
+const ALLOWED_SIGNALS: readonly SignalType[] = [
+  "permits",
+  "zoning",
+  "sec_filings",
+  "hiring_velocity",
+  "cmbs_distress",
+];
+
+type ChartMode = "delta_pct" | "metric_value";
+
+function parseDaysParam(raw: string | null): number {
+  const parsed = Number.parseInt(raw ?? "", 10);
+  return (DAY_OPTIONS as readonly number[]).includes(parsed) ? parsed : DEFAULT_DAYS;
+}
+
+function parseSignalParam(raw: string | null): SignalType | null {
+  if (!raw) return null;
+  return (ALLOWED_SIGNALS as readonly string[]).includes(raw) ? (raw as SignalType) : null;
+}
+
+function parseChartModeParam(raw: string | null): ChartMode {
+  return raw === "metric_value" ? "metric_value" : "delta_pct";
+}
+
+function syncRadarUrl(
+  nextDays: number,
+  nextMarket: string,
+  nextSignal: SignalType | null,
+  nextChartMode: ChartMode,
+) {
+  if (typeof window === "undefined") return;
+  const params = new URLSearchParams();
+  if (nextDays !== DEFAULT_DAYS) params.set("days", String(nextDays));
+  if (nextMarket) params.set("market", nextMarket);
+  if (nextSignal) params.set("signal", nextSignal);
+  if (nextSignal && nextChartMode === "metric_value") params.set("mode", "metric_value");
+  const query = params.toString();
+  const nextUrl = `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`;
+  window.history.replaceState(null, "", nextUrl);
+}
 
 const SIGNAL_COLORS: Record<SignalType, string> = {
   permits: "#18181b",
@@ -117,7 +159,7 @@ interface RadarDashboardProps {
   initialDays?: number;
   initialMarket?: string;
   initialSignal?: SignalType | null;
-  initialChartMode?: "delta_pct" | "metric_value";
+  initialChartMode?: ChartMode;
 }
 
 export function RadarDashboard({
@@ -127,37 +169,34 @@ export function RadarDashboard({
   initialSignal,
   initialChartMode,
 }: RadarDashboardProps) {
+  const searchParams = useSearchParams();
+  const urlDays = parseDaysParam(searchParams.get("days"));
+  const urlMarket = (searchParams.get("market") ?? "").trim();
+  const urlSignal = parseSignalParam(searchParams.get("signal"));
+  const urlChartMode = parseChartModeParam(searchParams.get("mode"));
+
   const [data, setData] = useState<RadarResponse>(initialData);
   const [selectedSignal, setSelectedSignal] = useState<SignalType | null>(
-    initialSignal !== undefined ? initialSignal : (initialData.signal_type_filter ?? null),
+    initialSignal !== undefined ? initialSignal : urlSignal,
   );
   const [selectedMarket, setSelectedMarket] = useState<string>(
-    initialMarket !== undefined ? initialMarket : (initialData.market_filter ?? ""),
+    initialMarket !== undefined ? initialMarket : urlMarket,
   );
-  const [days, setDays] = useState<number>(initialDays ?? initialData.days);
-  const [chartMode, setChartMode] = useState<"delta_pct" | "metric_value">(
-    initialChartMode ?? "delta_pct",
-  );
+  const [days, setDays] = useState<number>(initialDays ?? urlDays);
+  const [chartMode, setChartMode] = useState<ChartMode>(initialChartMode ?? urlChartMode);
   const [showAllSnapshots, setShowAllSnapshots] = useState(false);
   const [showAllEntities, setShowAllEntities] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const requestSeq = useRef(0);
   const committedDataRef = useRef<RadarResponse>(initialData);
+  const latestRequestRef = useRef<{
+    signalType: SignalType | null;
+    market: string;
+    lookbackDays: number;
+  } | null>(null);
 
-  // URL-backed filter state: survives refresh, back/forward, and link sharing.
-  useEffect(() => {
-    const params = new URLSearchParams();
-    if (days !== DEFAULT_DAYS) params.set("days", String(days));
-    if (selectedMarket) params.set("market", selectedMarket);
-    if (selectedSignal) params.set("signal", selectedSignal);
-    if (selectedSignal && chartMode === "metric_value") params.set("mode", "metric_value");
-    const query = params.toString();
-    const nextUrl = `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`;
-    window.history.replaceState(window.history.state, "", nextUrl);
-  }, [days, selectedMarket, selectedSignal, chartMode]);
-
-  function rollbackControlsToCommitted() {
+  const rollbackControlsToCommitted = useCallback(() => {
     const committed = committedDataRef.current;
     const committedSignalFilter = committed.signal_type_filter ?? null;
     setSelectedSignal(committedSignalFilter);
@@ -166,63 +205,89 @@ export function RadarDashboard({
     if (committedSignalFilter === null) {
       setChartMode("delta_pct");
     }
-  }
+  }, []);
 
-  async function fetchRadar(next: {
-    signalType: SignalType | null;
-    market: string;
-    lookbackDays: number;
-  }) {
-    const seq = ++requestSeq.current;
-    setLoading(true);
-    setErrorMessage(null);
-    try {
-      const { data: payload, error } = await apiClient.GET("/api/radar", {
-        params: {
-          query: {
-            signal_type: next.signalType ?? undefined,
-            market: next.market || undefined,
-            days: next.lookbackDays,
+  const fetchRadar = useCallback(
+    async (next: { signalType: SignalType | null; market: string; lookbackDays: number }) => {
+      latestRequestRef.current = next;
+      const seq = ++requestSeq.current;
+      setLoading(true);
+      setErrorMessage(null);
+      try {
+        const { data: payload, error } = await apiClient.GET("/api/radar", {
+          params: {
+            query: {
+              signal_type: next.signalType ?? undefined,
+              market: next.market || undefined,
+              days: next.lookbackDays,
+            },
           },
-        },
-      });
-      if (seq !== requestSeq.current) return;
-      if (error || !payload) {
+        });
+        if (seq !== requestSeq.current) return;
+        if (error || !payload) {
+          rollbackControlsToCommitted();
+          setErrorMessage("Shadowbook API returned an error while refreshing radar signals.");
+          return;
+        }
+        committedDataRef.current = payload;
+        setData(payload);
+        const nextSignalFilter = payload.signal_type_filter ?? null;
+        setSelectedSignal(nextSignalFilter);
+        setSelectedMarket(payload.market_filter ?? "");
+        setDays(payload.days);
+        if (nextSignalFilter === null) {
+          setChartMode("delta_pct");
+        }
+      } catch {
+        if (seq !== requestSeq.current) return;
         rollbackControlsToCommitted();
-        setErrorMessage("Shadowbook API returned an error while refreshing radar signals.");
-        return;
+        setErrorMessage("Unable to reach the Shadowbook API. Showing last loaded radar state.");
+      } finally {
+        if (seq === requestSeq.current) {
+          setLoading(false);
+          latestRequestRef.current = null;
+        }
       }
-      committedDataRef.current = payload;
-      setData(payload);
-      const nextSignalFilter = payload.signal_type_filter ?? null;
-      setSelectedSignal(nextSignalFilter);
-      setSelectedMarket(payload.market_filter ?? "");
-      setDays(payload.days);
-      if (nextSignalFilter === null) {
-        setChartMode("delta_pct");
-      }
-    } catch {
-      if (seq !== requestSeq.current) return;
-      rollbackControlsToCommitted();
-      setErrorMessage("Unable to reach the Shadowbook API. Showing last loaded radar state.");
-    } finally {
-      if (seq === requestSeq.current) {
-        setLoading(false);
-      }
-    }
-  }
+    },
+    [rollbackControlsToCommitted],
+  );
+
+  // Sync controls from the URL; on Back/Forward, load the dataset the URL points to.
+  useEffect(() => {
+    setDays(urlDays);
+    setSelectedMarket(urlMarket);
+    setSelectedSignal(urlSignal);
+    setChartMode(urlSignal === null ? "delta_pct" : urlChartMode);
+
+    const committed = committedDataRef.current;
+    const matchesCommitted =
+      urlDays === committed.days &&
+      urlMarket === (committed.market_filter ?? "") &&
+      urlSignal === (committed.signal_type_filter ?? null);
+    if (matchesCommitted) return;
+
+    const latest = latestRequestRef.current;
+    const matchesLatest =
+      latest !== null &&
+      latest.lookbackDays === urlDays &&
+      latest.market === urlMarket &&
+      latest.signalType === urlSignal;
+    if (matchesLatest) return;
+
+    void fetchRadar({ signalType: urlSignal, market: urlMarket, lookbackDays: urlDays });
+  }, [urlDays, urlMarket, urlSignal, urlChartMode, fetchRadar]);
 
   function handleSelectSignal(signal: SignalType | null) {
     const nextSignal = selectedSignal === signal ? null : signal;
+    const nextChartMode = nextSignal === null ? "delta_pct" : chartMode;
     setSelectedSignal(nextSignal);
-    if (nextSignal === null) {
-      setChartMode("delta_pct");
-    }
+    setChartMode(nextChartMode);
     void fetchRadar({
       signalType: nextSignal,
       market: selectedMarket,
       lookbackDays: days,
     });
+    syncRadarUrl(days, selectedMarket, nextSignal, nextChartMode);
   }
 
   function handleMarketChange(market: string) {
@@ -232,6 +297,7 @@ export function RadarDashboard({
       market,
       lookbackDays: days,
     });
+    syncRadarUrl(days, market, selectedSignal, chartMode);
   }
 
   function handleDaysChange(nextDays: number) {
@@ -241,6 +307,12 @@ export function RadarDashboard({
       market: selectedMarket,
       lookbackDays: nextDays,
     });
+    syncRadarUrl(nextDays, selectedMarket, selectedSignal, chartMode);
+  }
+
+  function handleChartModeChange(nextChartMode: ChartMode) {
+    setChartMode(nextChartMode);
+    syncRadarUrl(days, selectedMarket, selectedSignal, nextChartMode);
   }
 
   const committedSignal: SignalType | null = data.signal_type_filter ?? null;
@@ -518,7 +590,7 @@ export function RadarDashboard({
             <div className="inline-flex rounded-md border border-border bg-muted/40 p-0.5">
               <button
                 type="button"
-                onClick={() => setChartMode("delta_pct")}
+                onClick={() => handleChartModeChange("delta_pct")}
                 className={cn(
                   "min-h-8 cursor-pointer rounded px-2.5 py-1 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                   effectiveChartMode === "delta_pct"
@@ -530,7 +602,7 @@ export function RadarDashboard({
               </button>
               <button
                 type="button"
-                onClick={() => setChartMode("metric_value")}
+                onClick={() => handleChartModeChange("metric_value")}
                 className={cn(
                   "min-h-8 cursor-pointer rounded px-2.5 py-1 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                   effectiveChartMode === "metric_value"

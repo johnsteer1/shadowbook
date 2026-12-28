@@ -39,8 +39,9 @@ import {
   Sparkles,
   Square,
   Target,
+  X,
 } from "lucide-react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 export type InitialRecentScreensResult =
@@ -147,6 +148,18 @@ function syncRunUrlParam(runId: string | null) {
 
 const formatTimestamp = formatScreenerTimestamp;
 
+type RunTelemetry = NonNullable<ReturnType<typeof useScreener>["telemetry"]>;
+
+function telemetryFromRecentItem(item: RecentScreenItem): RunTelemetry {
+  return {
+    agentRunId: item.id,
+    latencyMs: item.latency_ms,
+    estimatedCostUsd: item.estimated_cost_usd,
+    inputTokens: item.input_tokens,
+    outputTokens: item.output_tokens,
+  };
+}
+
 export function ScreenerWorkspace({
   initialRecent,
   initialRunId = null,
@@ -155,6 +168,7 @@ export function ScreenerWorkspace({
   initialRunId?: string | null;
 }) {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const {
     dealPrompt,
     setDealPrompt,
@@ -183,6 +197,17 @@ export function ScreenerWorkspace({
   } = useScreener();
 
   const [promoteOpen, setPromoteOpen] = useState(false);
+  const [dismissedPhaseNotice, setDismissedPhaseNotice] = useState<string | null>(null);
+
+  // Read `run` reactively from the URL once mounted so Back/Forward navigation re-resolves the
+  // displayed archived run. SSR + first hydration render use the server-provided initialRunId.
+  const [hasMounted, setHasMounted] = useState(false);
+  useEffect(() => {
+    setHasMounted(true);
+  }, []);
+  const rawRunParam = searchParams.get("run");
+  const trimmedRunParam = rawRunParam ? rawRunParam.trim() : "";
+  const urlRunId = hasMounted ? trimmedRunParam || null : initialRunId;
 
   // Top deal composer: collapsed to a one-row command bar when inspecting an archived run,
   // expanded when there is nothing to inspect or when a live/new screen is in play.
@@ -218,7 +243,7 @@ export function ScreenerWorkspace({
     setRecentError(null);
     try {
       const { data, error } = await apiClient.GET("/api/screen/recent", {
-        params: { query: { limit: 8 } },
+        params: { query: { limit: 25 } },
       });
       if (error || !data) {
         setRecentError("Unable to load recent public screens from the API.");
@@ -240,33 +265,127 @@ export function ScreenerWorkspace({
     }
   }, [recentRefreshVersion, refreshRecentScreens]);
 
-  // URL-first state hydration & zero-dead-space default selection (runs once on initial load):
-  // 1) If ?run=<id> is in the URL, load that exact saved screen (preserves state across refresh).
-  // 2) Otherwise, if no live/cached screen is active, auto-select the latest completed run
-  //    so the main canvas is immediately informative instead of a blank void.
-  const didInitHydrateRef = useRef(false);
-  useEffect(() => {
-    if (didInitHydrateRef.current || isStreaming) return;
-    didInitHydrateRef.current = true;
+  // Render-synchronous display resolution (zero SSR empty-state flash):
+  // 1) A live run (streaming, or a finished live run still in context) always wins — an archived
+  //    ?run= never hydrates over an active/finished live run.
+  // 2) Otherwise resolve ?run=<id> directly against recentItems during render.
+  // 3) Otherwise default to the latest completed archived run.
+  const latestCompletedItem = recentItems.find((item) => Boolean(item.report)) ?? null;
+  const matchedUrlItem = urlRunId
+    ? (recentItems.find((item) => item.id === urlRunId && Boolean(item.report)) ?? null)
+    : null;
+  const matchedViewingItem = viewingRecentId
+    ? (recentItems.find((item) => item.id === viewingRecentId && Boolean(item.report)) ?? null)
+    : null;
+  const liveRunActive = isStreaming || (!viewingRecentId && (Boolean(report) || phase !== "idle"));
 
-    if (initialRunId) {
-      const matched = recentItems.find((item) => item.id === initialRunId && item.report);
-      if (matched) {
-        inspectRecent(matched);
+  const resolvedDisplay = useMemo(() => {
+    let nextReport: ScreenerReport | null = null;
+    let nextCitations: typeof citations = [];
+    let nextTelemetry: RunTelemetry | null = null;
+    let nextRecentId: string | null = null;
+    let nextArchivedRunNotFound = false;
+
+    if (liveRunActive) {
+      nextReport = report;
+      nextCitations = citations;
+      nextTelemetry = telemetry;
+      nextRecentId = viewingRecentId;
+    } else if (urlRunId) {
+      if (matchedUrlItem?.report) {
+        nextReport = matchedUrlItem.report;
+        nextCitations = matchedUrlItem.report.public_citations ?? [];
+        nextTelemetry = telemetryFromRecentItem(matchedUrlItem);
+        nextRecentId = matchedUrlItem.id;
+      } else if (recentError && recentItems.length === 0) {
+        nextReport = report;
+        nextCitations = citations;
+        nextTelemetry = telemetry;
+        nextRecentId = viewingRecentId;
+      } else {
+        nextArchivedRunNotFound = true;
+      }
+    } else {
+      const defaultItem = matchedViewingItem ?? latestCompletedItem;
+      if (defaultItem?.report) {
+        nextReport = defaultItem.report;
+        nextCitations = defaultItem.report.public_citations ?? [];
+        nextTelemetry = telemetryFromRecentItem(defaultItem);
+        nextRecentId = defaultItem.id;
+      }
+    }
+
+    return {
+      displayReport: nextReport,
+      displayCitations: nextCitations,
+      displayTelemetry: nextTelemetry,
+      displayRecentId: nextRecentId,
+      archivedRunNotFound: nextArchivedRunNotFound,
+    };
+  }, [
+    citations,
+    latestCompletedItem,
+    liveRunActive,
+    matchedUrlItem,
+    matchedViewingItem,
+    recentError,
+    recentItems.length,
+    report,
+    telemetry,
+    urlRunId,
+    viewingRecentId,
+  ]);
+
+  const {
+    displayReport,
+    displayCitations,
+    displayTelemetry,
+    displayRecentId,
+    archivedRunNotFound,
+  } = resolvedDisplay;
+
+  // Keep context (`viewingRecentId` + report/citations/telemetry) in sync with the URL and the
+  // default selection. Never overwrites an active or finished live run.
+  useEffect(() => {
+    if (liveRunActive) return;
+    if (urlRunId) {
+      if (matchedUrlItem && viewingRecentId !== matchedUrlItem.id) {
+        inspectRecent(matchedUrlItem);
       }
       return;
     }
+    const target = matchedViewingItem ?? latestCompletedItem;
+    if (target && viewingRecentId !== target.id) {
+      inspectRecent(target);
+    }
+  }, [
+    liveRunActive,
+    urlRunId,
+    matchedUrlItem,
+    matchedViewingItem,
+    latestCompletedItem,
+    viewingRecentId,
+    inspectRecent,
+  ]);
 
-    if (report || phase !== "idle" || citations.length > 0) {
+  // Keep the URL pointed at the displayed run when no ?run= is present (e.g. returning to plain
+  // /screen via the header nav while an archived run or finished live run is in context).
+  useEffect(() => {
+    if (urlRunId) return;
+    if (!liveRunActive && viewingRecentId) {
+      syncRunUrlParam(viewingRecentId);
       return;
     }
-
-    const latestCompleted = recentItems.find((item) => Boolean(item.report));
-    if (latestCompleted) {
-      inspectRecent(latestCompleted);
-      syncRunUrlParam(latestCompleted.id);
+    const liveRunId = telemetry?.agentRunId;
+    if (
+      liveRunActive &&
+      phase === "complete" &&
+      liveRunId &&
+      recentItems.some((item) => item.id === liveRunId)
+    ) {
+      syncRunUrlParam(liveRunId);
     }
-  }, [citations.length, initialRunId, inspectRecent, isStreaming, phase, recentItems, report]);
+  }, [liveRunActive, urlRunId, viewingRecentId, phase, telemetry?.agentRunId, recentItems]);
 
   // If a live screen just finished and now exists in recentItems, sync ?run= so refresh keeps it
   useEffect(() => {
@@ -278,22 +397,22 @@ export function ScreenerWorkspace({
   }, [isStreaming, phase, recentItems, telemetry?.agentRunId, viewingRecentId]);
 
   const promoteInitialValues = useMemo<PromoteTwinInitialValues | undefined>(() => {
-    if (!report) return undefined;
-    const firstHyp = report.proposed_hypotheses?.[0];
-    const firstMonitor = report.suggested_monitors?.[0];
+    if (!displayReport) return undefined;
+    const firstHyp = displayReport.proposed_hypotheses?.[0];
+    const firstMonitor = displayReport.suggested_monitors?.[0];
     const freq = firstMonitor?.frequency;
     const validFreq =
       freq === "1h" || freq === "6h" || freq === "1d" || freq === "1w" ? freq : "1d";
-    const urls = (report.public_citations ?? [])
+    const urls = (displayReport.public_citations ?? [])
       .map((c) => sanitizeExternalUrl(c.url))
       .filter((u): u is string => u !== null);
 
     return {
-      name: report.deal_name,
-      assetClass: report.asset_class,
-      market: report.market,
-      submarket: report.submarket ?? undefined,
-      thesisSummary: report.thesis_summary,
+      name: displayReport.deal_name,
+      assetClass: displayReport.asset_class,
+      market: displayReport.market,
+      submarket: displayReport.submarket ?? undefined,
+      thesisSummary: displayReport.thesis_summary,
       sourceUrls: urls,
       hypTitle: firstHyp?.title,
       hypCategory: firstHyp?.category,
@@ -303,14 +422,14 @@ export function ScreenerWorkspace({
       monitorQuery: firstMonitor?.query,
       monitorFrequency: validFreq,
     };
-  }, [report]);
+  }, [displayReport]);
 
   const sortedRedFlags = useMemo(() => {
-    if (!report?.red_flags) return [];
-    return [...report.red_flags].sort(
+    if (!displayReport?.red_flags) return [];
+    return [...displayReport.red_flags].sort(
       (a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity],
     );
-  }, [report?.red_flags]);
+  }, [displayReport?.red_flags]);
 
   const flagCounts = useMemo(() => {
     let high = 0;
@@ -325,45 +444,47 @@ export function ScreenerWorkspace({
   }, [sortedRedFlags]);
 
   const avgHypProb = useMemo(() => {
-    const hyps = report?.proposed_hypotheses ?? [];
+    const hyps = displayReport?.proposed_hypotheses ?? [];
     if (hyps.length === 0) return null;
     const sum = hyps.reduce((acc, h) => acc + h.initial_prob, 0);
     return Math.round((sum / hyps.length) * 100);
-  }, [report?.proposed_hypotheses]);
+  }, [displayReport?.proposed_hypotheses]);
 
   const nearBreachCount = useMemo(() => {
-    const hyps = report?.proposed_hypotheses ?? [];
+    const hyps = displayReport?.proposed_hypotheses ?? [];
     return hyps.filter((hyp) => {
       const probPct = Math.round(hyp.initial_prob * 100);
       const thresholdPct = Math.round(hyp.breach_threshold * 100);
       const bufferPp = hyp.direction === "below" ? probPct - thresholdPct : thresholdPct - probPct;
-      return bufferPp <= 10;
+      return bufferPp > 0 && bufferPp <= 10;
     }).length;
-  }, [report?.proposed_hypotheses]);
+  }, [displayReport?.proposed_hypotheses]);
 
   const monitorFrequencySummary = useMemo(() => {
-    const freqs = Array.from(new Set((report?.suggested_monitors ?? []).map((m) => m.frequency)));
+    const freqs = Array.from(
+      new Set((displayReport?.suggested_monitors ?? []).map((m) => m.frequency)),
+    );
     return freqs.length > 0 ? freqs.join(" · ") : "";
-  }, [report?.suggested_monitors]);
+  }, [displayReport?.suggested_monitors]);
 
   const uniqueCitationHosts = useMemo(() => {
     const hosts = new Set<string>();
-    for (const citation of citations) {
+    for (const citation of displayCitations) {
       const safeUrl = sanitizeExternalUrl(citation.url);
       if (safeUrl) hosts.add(extractHostname(safeUrl));
     }
     return hosts.size;
-  }, [citations]);
+  }, [displayCitations]);
 
   const thesisParts = useMemo(
-    () => splitThesisSummary(report?.thesis_summary ?? ""),
-    [report?.thesis_summary],
+    () => splitThesisSummary(displayReport?.thesis_summary ?? ""),
+    [displayReport?.thesis_summary],
   );
 
   const optionalFieldCount =
     (thesisAngle.trim().length > 0 ? 1 : 0) + (publicUrlsText.trim().length > 0 ? 1 : 0);
 
-  const recentListOpen = !report || mobileRecentOpen;
+  const recentListOpen = !displayReport || mobileRecentOpen;
 
   function handlePresetClick(preset: (typeof PRESET_EXAMPLES)[number]) {
     applyPreset(preset);
@@ -383,7 +504,9 @@ export function ScreenerWorkspace({
 
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
-    syncRunUrlParam(null);
+    if (dealPrompt.trim().length >= 5) {
+      syncRunUrlParam(null);
+    }
     await startScreen();
   }
 
@@ -624,7 +747,7 @@ export function ScreenerWorkspace({
                 ) : null}
               </div>
               <div className="flex shrink-0 items-center gap-0.5">
-                {report ? (
+                {displayReport ? (
                   <button
                     type="button"
                     onClick={() => setMobileRecentOpen((v) => !v)}
@@ -651,7 +774,7 @@ export function ScreenerWorkspace({
               </div>
             </div>
 
-            {report && !recentListOpen ? (
+            {displayReport && !recentListOpen ? (
               <div className="flex items-center justify-between gap-1.5 px-3.5 pb-2 text-[11px] text-muted-foreground lg:hidden">
                 <span>Tap chevron to browse or switch archived runs</span>
               </div>
@@ -683,7 +806,7 @@ export function ScreenerWorkspace({
               ) : (
                 <div className="max-h-[60vh] space-y-1.5 overflow-y-auto pr-1 lg:max-h-[calc(100vh-11rem)]">
                   {recentItems.map((item) => {
-                    const selected = viewingRecentId === item.id;
+                    const selected = displayRecentId === item.id;
                     const itemVerdict = item.report?.verdict;
                     const conviction = item.report?.conviction_score;
                     return (
@@ -770,6 +893,55 @@ export function ScreenerWorkspace({
             </Card>
           ) : null}
 
+          {/* Compact dismissible status notice (e.g. "Screening cancelled.") */}
+          {phase === "idle" &&
+          phaseMessage.trim().length > 0 &&
+          dismissedPhaseNotice !== phaseMessage ? (
+            <output className="flex items-start justify-between gap-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-foreground">
+              <span>{phaseMessage}</span>
+              <button
+                type="button"
+                onClick={() => setDismissedPhaseNotice(phaseMessage)}
+                aria-label="Dismiss status message"
+                className="shrink-0 cursor-pointer rounded p-0.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </output>
+          ) : null}
+
+          {/* Archived run not found notice (explicit ?run=<id> that isn't in the recent list) */}
+          {archivedRunNotFound ? (
+            <Card className="border-amber-300 bg-amber-50/70">
+              <CardHeader className="p-4">
+                <CardTitle className="flex items-center gap-2 text-base text-amber-950">
+                  <AlertTriangle className="h-4 w-4" />
+                  Archived Run Not Found
+                </CardTitle>
+                <CardDescription className="text-xs text-amber-900">
+                  No archived public screen matches run ID{" "}
+                  <span className="break-all font-mono">{urlRunId}</span>. It may have expired or
+                  the shared link may be mistyped.
+                </CardDescription>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {latestCompletedItem ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => handleInspectRecent(latestCompletedItem)}
+                    >
+                      View Latest Public Screen
+                    </Button>
+                  ) : null}
+                  <Button type="button" size="sm" onClick={() => setComposerOpen(true)}>
+                    Start New Screen
+                  </Button>
+                </div>
+              </CardHeader>
+            </Card>
+          ) : null}
+
           {/* Live Phase Progress Stepper (streaming or error) */}
           {showProgressStepper ? (
             <Card>
@@ -783,15 +955,29 @@ export function ScreenerWorkspace({
                     )}
                     <span>Live Public Red-Team Stream</span>
                   </div>
-                  {telemetry ? (
-                    <div className="flex items-center gap-3 font-mono text-xs tabular-nums text-muted-foreground">
-                      <span className="inline-flex items-center gap-1">
-                        <Clock className="h-3 w-3" />
-                        {(telemetry.latencyMs / 1000).toFixed(1)}s
-                      </span>
-                      <span>${telemetry.estimatedCostUsd.toFixed(4)}</span>
-                    </div>
-                  ) : null}
+                  <div className="flex flex-wrap items-center gap-2">
+                    {telemetry ? (
+                      <div className="flex items-center gap-3 font-mono text-xs tabular-nums text-muted-foreground">
+                        <span className="inline-flex items-center gap-1">
+                          <Clock className="h-3 w-3" />
+                          {(telemetry.latencyMs / 1000).toFixed(1)}s
+                        </span>
+                        <span>${telemetry.estimatedCostUsd.toFixed(4)}</span>
+                      </div>
+                    ) : null}
+                    {isStreaming ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={handleCancelStream}
+                        className="h-7 px-2 text-xs"
+                      >
+                        <Square className="h-3.5 w-3.5" />
+                        Stop
+                      </Button>
+                    ) : null}
+                  </div>
                 </div>
 
                 <div className="mt-3 grid grid-cols-4 gap-2">
@@ -831,7 +1017,12 @@ export function ScreenerWorkspace({
           ) : null}
 
           {/* Empty State (no live run, no report, no citations) */}
-          {!report && citations.length === 0 && !isStreaming && !authRequired && !streamError ? (
+          {!displayReport &&
+          displayCitations.length === 0 &&
+          !isStreaming &&
+          !authRequired &&
+          !streamError &&
+          !archivedRunNotFound ? (
             <Card className="border-dashed">
               <CardHeader className="p-5">
                 <CardTitle className="text-base">Ready for 60-Second Red-Team Screening</CardTitle>
@@ -844,22 +1035,22 @@ export function ScreenerWorkspace({
           ) : null}
 
           {/* Final ScreenerReport Display */}
-          {report ? (
-            <div key={viewingRecentId ?? report.deal_name} className="space-y-4">
+          {displayReport ? (
+            <div key={displayRecentId ?? displayReport.deal_name} className="space-y-4">
               {/* 1. Executive Verdict Card (Always Open, Tier 1) */}
-              <Card className={cn("overflow-hidden", verdictAccentBorder(report.verdict))}>
+              <Card className={cn("overflow-hidden", verdictAccentBorder(displayReport.verdict))}>
                 <CardHeader className="p-4 pb-3">
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <Badge variant="secondary" className="text-[11px]">
-                          {report.asset_class}
+                          {displayReport.asset_class}
                         </Badge>
                         <span className="text-xs font-medium text-muted-foreground">
-                          {report.market}
-                          {report.submarket ? ` · ${report.submarket}` : ""}
+                          {displayReport.market}
+                          {displayReport.submarket ? ` · ${displayReport.submarket}` : ""}
                         </span>
-                        {viewingRecentId ? (
+                        {displayRecentId ? (
                           <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
                             <CheckCircle2 className="h-3 w-3 text-emerald-700" />
                             Saved run
@@ -867,16 +1058,16 @@ export function ScreenerWorkspace({
                         ) : null}
                       </div>
                       <h2 className="text-xl font-semibold leading-snug tracking-tight text-foreground">
-                        {report.deal_name}
+                        {displayReport.deal_name}
                       </h2>
                     </div>
 
                     <div className="flex shrink-0 flex-wrap items-center gap-2">
                       <Badge
-                        variant={verdictBadgeVariant(report.verdict)}
+                        variant={verdictBadgeVariant(displayReport.verdict)}
                         className="px-2.5 py-1 text-xs font-semibold uppercase tracking-wider"
                       >
-                        {report.verdict}
+                        {displayReport.verdict}
                       </Badge>
                       <Button
                         type="button"
@@ -899,21 +1090,21 @@ export function ScreenerWorkspace({
                         Conviction
                       </p>
                       <p className="mt-0.5 font-mono text-lg font-semibold leading-tight tabular-nums">
-                        {report.conviction_score}
+                        {displayReport.conviction_score}
                         <span className="text-xs font-normal text-muted-foreground">/100</span>
                       </p>
                       <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-zinc-200">
                         <div
                           className={cn(
                             "h-full rounded-full transition-[width]",
-                            report.verdict === "proceed"
+                            displayReport.verdict === "proceed"
                               ? "bg-emerald-600"
-                              : report.verdict === "caution"
+                              : displayReport.verdict === "caution"
                                 ? "bg-amber-500"
                                 : "bg-red-600",
                           )}
                           style={{
-                            width: `${Math.min(100, Math.max(0, report.conviction_score))}%`,
+                            width: `${Math.min(100, Math.max(0, displayReport.conviction_score))}%`,
                           }}
                         />
                       </div>
@@ -942,7 +1133,7 @@ export function ScreenerWorkspace({
                         Hypotheses
                       </p>
                       <p className="mt-0.5 font-mono text-lg font-semibold leading-tight tabular-nums">
-                        {report.proposed_hypotheses?.length ?? 0}
+                        {displayReport.proposed_hypotheses?.length ?? 0}
                       </p>
                       <p className="mt-1 text-[11px] tabular-nums text-muted-foreground">
                         {avgHypProb !== null ? `Avg prob ${avgHypProb}%` : "None proposed"}
@@ -954,11 +1145,11 @@ export function ScreenerWorkspace({
                         Public Sources
                       </p>
                       <p className="mt-0.5 font-mono text-lg font-semibold leading-tight tabular-nums">
-                        {citations.length}
+                        {displayCitations.length}
                       </p>
                       <p className="mt-1 truncate font-mono text-[11px] tabular-nums text-muted-foreground">
-                        {telemetry
-                          ? `${(telemetry.latencyMs / 1000).toFixed(1)}s · $${telemetry.estimatedCostUsd.toFixed(3)}`
+                        {displayTelemetry
+                          ? `${(displayTelemetry.latencyMs / 1000).toFixed(1)}s · $${displayTelemetry.estimatedCostUsd.toFixed(3)}`
                           : "Public filings"}
                       </p>
                     </div>
@@ -1078,7 +1269,7 @@ export function ScreenerWorkspace({
                 <CollapsibleSection
                   title="Proposed Underwriting Hypotheses"
                   icon={<Target className="h-4 w-4 text-zinc-700" />}
-                  count={report.proposed_hypotheses?.length ?? 0}
+                  count={displayReport.proposed_hypotheses?.length ?? 0}
                   defaultOpen
                   meta={
                     <>
@@ -1100,18 +1291,19 @@ export function ScreenerWorkspace({
                   headerClassName="px-4 py-2.5 sm:px-4"
                   contentClassName="p-3.5 sm:p-4"
                 >
-                  {!report.proposed_hypotheses || report.proposed_hypotheses.length === 0 ? (
+                  {!displayReport.proposed_hypotheses ||
+                  displayReport.proposed_hypotheses.length === 0 ? (
                     <p className="text-sm text-muted-foreground">No hypotheses proposed.</p>
                   ) : (
                     <div className="space-y-2.5">
-                      {report.proposed_hypotheses.map((hyp, idx) => {
+                      {displayReport.proposed_hypotheses.map((hyp, idx) => {
                         const probPct = Math.round(hyp.initial_prob * 100);
                         const thresholdPct = Math.round(hyp.breach_threshold * 100);
                         const bufferPp =
                           hyp.direction === "below"
                             ? probPct - thresholdPct
                             : thresholdPct - probPct;
-                        const nearBreach = bufferPp <= 10;
+                        const nearBreach = bufferPp > 0 && bufferPp <= 10;
                         return (
                           <div
                             key={`${hyp.title}-${idx}`}
@@ -1128,9 +1320,11 @@ export function ScreenerWorkspace({
                                       : "bg-zinc-100 text-zinc-700",
                                   )}
                                 >
-                                  {bufferPp >= 0
+                                  {bufferPp > 0
                                     ? `+${bufferPp}pp buffer`
-                                    : `${bufferPp}pp breached`}
+                                    : bufferPp === 0
+                                      ? "0pp (at breach)"
+                                      : `${bufferPp}pp breached`}
                                 </span>
                                 <Badge variant="outline" className="text-[10px] capitalize">
                                   {hyp.category.replace(/_/g, " ")}
@@ -1171,11 +1365,11 @@ export function ScreenerWorkspace({
               </div>
 
               {/* 3. Secondary Scalable Artifacts (Tier 3 — collapsed by default) */}
-              {report.suggested_monitors && report.suggested_monitors.length > 0 ? (
+              {displayReport.suggested_monitors && displayReport.suggested_monitors.length > 0 ? (
                 <CollapsibleSection
                   title="Suggested Always-On Monitors"
                   icon={<Radar className="h-4 w-4 text-zinc-700" />}
-                  count={report.suggested_monitors.length}
+                  count={displayReport.suggested_monitors.length}
                   defaultOpen={false}
                   meta={
                     monitorFrequencySummary ? (
@@ -1188,7 +1382,7 @@ export function ScreenerWorkspace({
                   contentClassName="p-3.5 sm:p-4"
                 >
                   <div className="space-y-2">
-                    {report.suggested_monitors.map((mon, idx) => (
+                    {displayReport.suggested_monitors.map((mon, idx) => (
                       <div
                         key={`${mon.name}-${idx}`}
                         className="rounded-md border border-border bg-muted/25 p-3"
@@ -1209,13 +1403,13 @@ export function ScreenerWorkspace({
           ) : null}
 
           {/* Cited Public Evidence — open while streaming, collapsed by default once the report renders */}
-          {citations.length > 0 ? (
+          {displayCitations.length > 0 ? (
             <CollapsibleSection
-              key={isStreaming || !report ? "live" : "report"}
+              key={isStreaming || !displayReport ? "live" : "report"}
               title="Cited Public Evidence"
               icon={<Globe className="h-4 w-4 text-zinc-700" />}
-              count={citations.length}
-              defaultOpen={isStreaming || !report}
+              count={displayCitations.length}
+              defaultOpen={isStreaming || !displayReport}
               meta={
                 uniqueCitationHosts > 0 ? (
                   <span className="font-mono text-[10px] tabular-nums text-muted-foreground">
@@ -1227,7 +1421,7 @@ export function ScreenerWorkspace({
               contentClassName="p-3.5 sm:p-4"
             >
               <div className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
-                {citations.map((citation) => {
+                {displayCitations.map((citation) => {
                   const safeUrl = sanitizeExternalUrl(citation.url);
                   return (
                     <div

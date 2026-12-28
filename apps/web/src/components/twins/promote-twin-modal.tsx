@@ -106,55 +106,75 @@ export function PromoteTwinModal({
   const hypothesisPanelId = useId();
   const monitorPanelId = useId();
 
-  const initialValuesRef = useRef(initialValues);
-  initialValuesRef.current = initialValues;
-  const wasOpenRef = useRef(false);
+  const lastPrefillKeyRef = useRef<string | null>(null);
+  const previouslyFocusedRef = useRef<HTMLElement | null>(null);
 
-  // Reset all fields cleanly on every open, applying initialValues when provided.
+  // Apply prefilled deal values only when a different deal is passed in. Form state is never
+  // reset on reopen, so user edits survive closing the modal (e.g., to unlock paid access).
   useEffect(() => {
-    if (open && !wasOpenRef.current) {
-      const iv = initialValuesRef.current;
-      setName(iv?.name ?? "");
-      setAssetClass(iv?.assetClass ?? "Industrial");
-      setMarket(iv?.market ?? "");
-      setSubmarket(iv?.submarket ?? "");
-      setPublicAddress("");
-      setThesisSummary(iv?.thesisSummary ?? "");
-      setSourceUrlsText(
-        iv?.sourceUrls && iv.sourceUrls.length > 0 ? iv.sourceUrls.slice(0, 10).join("\n") : "",
-      );
-      setHypTitle(iv?.hypTitle ?? "");
-      setHypCategory(iv?.hypCategory ?? "supply");
-      setHypInitialPct(
-        typeof iv?.hypInitialPct === "number" ? String(Math.round(iv.hypInitialPct)) : "65",
-      );
-      setHypThresholdPct(
-        typeof iv?.hypThresholdPct === "number" ? String(Math.round(iv.hypThresholdPct)) : "35",
-      );
-      setHypDirection(iv?.hypDirection ?? "below");
-      setMonitorQuery(iv?.monitorQuery ?? "");
-      setMonitorFrequency(iv?.monitorFrequency ?? "1d");
-      setRegisterParallelMonitor(false);
+    if (!open) return;
+    const iv = initialValues;
+    const prefillKey = iv?.name ?? "";
+    if (prefillKey === lastPrefillKeyRef.current) return;
+    lastPrefillKeyRef.current = prefillKey;
 
-      const hypHasPrefill = Boolean(
-        iv?.hypTitle?.trim() ||
-          iv?.hypCategory ||
-          typeof iv?.hypInitialPct === "number" ||
-          typeof iv?.hypThresholdPct === "number" ||
-          iv?.hypDirection,
-      );
-      const monitorHasPrefill = Boolean(
-        iv?.monitorQuery?.trim() || typeof iv?.monitorFrequency === "string",
-      );
-      setHypothesisPrefilled(hypHasPrefill);
-      setMonitorPrefilled(monitorHasPrefill);
-      setHypothesisOpen(hypHasPrefill);
-      setMonitorOpen(monitorHasPrefill);
+    setName(iv?.name ?? "");
+    setAssetClass(iv?.assetClass ?? "Industrial");
+    setMarket(iv?.market ?? "");
+    setSubmarket(iv?.submarket ?? "");
+    setPublicAddress("");
+    setThesisSummary(iv?.thesisSummary ?? "");
+    setSourceUrlsText(
+      iv?.sourceUrls && iv.sourceUrls.length > 0 ? iv.sourceUrls.slice(0, 10).join("\n") : "",
+    );
+    setHypTitle(iv?.hypTitle ?? "");
+    setHypCategory(iv?.hypCategory ?? "supply");
+    setHypInitialPct(
+      typeof iv?.hypInitialPct === "number" ? String(Math.round(iv.hypInitialPct)) : "65",
+    );
+    setHypThresholdPct(
+      typeof iv?.hypThresholdPct === "number" ? String(Math.round(iv.hypThresholdPct)) : "35",
+    );
+    setHypDirection(iv?.hypDirection ?? "below");
+    setMonitorQuery(iv?.monitorQuery ?? "");
+    setMonitorFrequency(iv?.monitorFrequency ?? "1d");
+    setRegisterParallelMonitor(false);
 
-      setErrorMessage(null);
-      setIsAuthLocked(false);
-    }
-    wasOpenRef.current = open;
+    const hypHasPrefill = Boolean(
+      iv?.hypTitle?.trim() ||
+        iv?.hypCategory ||
+        typeof iv?.hypInitialPct === "number" ||
+        typeof iv?.hypThresholdPct === "number" ||
+        iv?.hypDirection,
+    );
+    const monitorHasPrefill = Boolean(
+      iv?.monitorQuery?.trim() || typeof iv?.monitorFrequency === "string",
+    );
+    setHypothesisPrefilled(hypHasPrefill);
+    setMonitorPrefilled(monitorHasPrefill);
+    setHypothesisOpen(hypHasPrefill);
+    setMonitorOpen(monitorHasPrefill);
+  }, [open, initialValues]);
+
+  // Move focus to the deal name field on open and restore it to the trigger on close.
+  useEffect(() => {
+    if (!open) return;
+    const activeElement = document.activeElement;
+    previouslyFocusedRef.current = activeElement instanceof HTMLElement ? activeElement : null;
+    const frame = window.requestAnimationFrame(() => {
+      const dealNameInput = document.getElementById("promote-deal-name");
+      if (dealNameInput instanceof HTMLInputElement) {
+        dealNameInput.focus();
+      }
+    });
+    return () => {
+      window.cancelAnimationFrame(frame);
+      const target = previouslyFocusedRef.current;
+      previouslyFocusedRef.current = null;
+      if (target && document.contains(target)) {
+        target.focus();
+      }
+    };
   }, [open]);
 
   // Escape key close.
@@ -181,6 +201,28 @@ export function PromoteTwinModal({
 
   if (!open) {
     return null;
+  }
+
+  function resetForm() {
+    setName("");
+    setAssetClass("Industrial");
+    setMarket("");
+    setSubmarket("");
+    setPublicAddress("");
+    setThesisSummary("");
+    setSourceUrlsText("");
+    setHypTitle("");
+    setHypCategory("supply");
+    setHypInitialPct("65");
+    setHypThresholdPct("35");
+    setHypDirection("below");
+    setMonitorQuery("");
+    setMonitorFrequency("1d");
+    setRegisterParallelMonitor(false);
+    setHypothesisOpen(false);
+    setMonitorOpen(false);
+    setHypothesisPrefilled(false);
+    setMonitorPrefilled(false);
   }
 
   async function handleSubmit(event: React.FormEvent) {
@@ -286,6 +328,10 @@ export function PromoteTwinModal({
         return;
       }
 
+      resetForm();
+      lastPrefillKeyRef.current = null;
+      setErrorMessage(null);
+      setIsAuthLocked(false);
       onPromoted(data);
     } catch {
       setErrorMessage("Network error while communicating with Shadowbook API. Please retry.");
@@ -339,23 +385,6 @@ export function PromoteTwinModal({
 
         <form onSubmit={handleSubmit} className="flex flex-col">
           <div className="space-y-5 px-5 py-5">
-            {errorMessage ? (
-              <div
-                className={
-                  isAuthLocked
-                    ? "flex items-start gap-2.5 rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900"
-                    : "flex items-start gap-2.5 rounded-md border border-red-200 bg-red-50 p-3 text-xs text-red-900"
-                }
-              >
-                {isAuthLocked ? (
-                  <Lock className="mt-0.5 h-4 w-4 shrink-0" />
-                ) : (
-                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-                )}
-                <span>{errorMessage}</span>
-              </div>
-            ) : null}
-
             <fieldset disabled={submitting} className="space-y-5 disabled:opacity-70">
               <div className="grid gap-4 sm:grid-cols-2">
                 <div className="space-y-1.5">
@@ -664,21 +693,40 @@ export function PromoteTwinModal({
             </fieldset>
           </div>
 
-          {/* Sticky Submit Footer */}
-          <div className="sticky bottom-0 z-10 flex items-center justify-end gap-2 border-t border-border bg-background px-5 py-3">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={onClose}
-              disabled={submitting}
-              className="cursor-pointer"
-            >
-              Cancel
-            </Button>
-            <Button type="submit" disabled={submitting} className="cursor-pointer">
-              <Plus className="h-4 w-4" />
-              {submitting ? "Promoting Twin..." : "Promote to Digital Twin"}
-            </Button>
+          {/* Sticky Submit Footer — errors stay visible even when scrolled down */}
+          <div className="sticky bottom-0 z-10 space-y-3 border-t border-border bg-background px-5 py-3">
+            {errorMessage ? (
+              <div
+                role="alert"
+                className={
+                  isAuthLocked
+                    ? "flex items-start gap-2.5 rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900"
+                    : "flex items-start gap-2.5 rounded-md border border-red-200 bg-red-50 p-3 text-xs text-red-900"
+                }
+              >
+                {isAuthLocked ? (
+                  <Lock className="mt-0.5 h-4 w-4 shrink-0" />
+                ) : (
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                )}
+                <span>{errorMessage}</span>
+              </div>
+            ) : null}
+            <div className="flex items-center justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={onClose}
+                disabled={submitting}
+                className="cursor-pointer"
+              >
+                Cancel
+              </Button>
+              <Button type="submit" disabled={submitting} className="cursor-pointer">
+                <Plus className="h-4 w-4" />
+                {submitting ? "Promoting Twin..." : "Promote to Digital Twin"}
+              </Button>
+            </div>
           </div>
         </form>
       </dialog>

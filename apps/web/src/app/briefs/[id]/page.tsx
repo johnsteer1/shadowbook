@@ -101,7 +101,7 @@ function severityAccentClass(severity: string): string {
   if (normalized === "critical" || normalized === "alert" || normalized === "high") {
     return "border-l-2 border-l-red-500";
   }
-  if (normalized === "warning" || normalized === "medium") {
+  if (normalized === "warning" || normalized === "medium" || normalized === "watch") {
     return "border-l-2 border-l-amber-500";
   }
   if (normalized === "info" || normalized === "low") {
@@ -302,7 +302,7 @@ export default async function PermalinkBriefPage({
                       {formatPercent(hyp.current_prob)}
                     </td>
                     <td className="whitespace-nowrap py-3 pr-3 text-right text-muted-foreground tabular-nums">
-                      {hyp.direction === "above" ? ">" : "<"} {formatPercent(hyp.breach_threshold)}
+                      {hyp.direction === "above" ? "≥" : "≤"} {formatPercent(hyp.breach_threshold)}
                     </td>
                     <td className="whitespace-nowrap py-3">
                       <Badge variant={hypothesisBadgeVariant(hyp.status)}>{hyp.status}</Badge>
@@ -416,13 +416,16 @@ export default async function PermalinkBriefPage({
                 </summary>
                 <ul className="mt-2 space-y-1">
                   {sourceUrls.map((url) => (
-                    <li key={url} className="truncate font-mono text-[11px]">
+                    <li
+                      key={url}
+                      className="truncate font-mono text-[11px] print:whitespace-normal print:break-all"
+                    >
                       <a
                         href={url}
                         title={url}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                        className="text-muted-foreground underline-offset-4 hover:text-foreground hover:underline print:whitespace-normal print:break-all"
                       >
                         {url}
                       </a>
@@ -437,13 +440,16 @@ export default async function PermalinkBriefPage({
                 </p>
                 <ul className="mt-1.5 space-y-1">
                   {sourceUrls.map((url) => (
-                    <li key={url} className="truncate font-mono text-[11px]">
+                    <li
+                      key={url}
+                      className="truncate font-mono text-[11px] print:whitespace-normal print:break-all"
+                    >
                       <a
                         href={url}
                         title={url}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                        className="text-muted-foreground underline-offset-4 hover:text-foreground hover:underline print:whitespace-normal print:break-all"
                       >
                         {url}
                       </a>

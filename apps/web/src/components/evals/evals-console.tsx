@@ -16,7 +16,8 @@ import {
   RefreshCw,
   ShieldCheck,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Bar,
   BarChart,
@@ -34,6 +35,24 @@ const DAY_WINDOWS = [7, 30, 90] as const;
 const DEFAULT_DAYS = 30;
 const NOTES_PREVIEW_COUNT = 5;
 const RUNS_PREVIEW_COUNT = 10;
+
+function parseDaysParam(raw: string | null): number {
+  const parsed = Number.parseInt(raw ?? "", 10);
+  return (DAY_WINDOWS as readonly number[]).includes(parsed) ? parsed : DEFAULT_DAYS;
+}
+
+function syncEvalsUrl(nextDays: number) {
+  if (typeof window === "undefined") return;
+  const params = new URLSearchParams(window.location.search);
+  if (nextDays === DEFAULT_DAYS) {
+    params.delete("days");
+  } else {
+    params.set("days", String(nextDays));
+  }
+  const query = params.toString();
+  const nextUrl = `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`;
+  window.history.replaceState(null, "", nextUrl);
+}
 
 function formatUsd(amount: number | undefined, decimals = 2): string {
   const safe = amount ?? 0;
@@ -85,25 +104,21 @@ interface EvalsConsoleProps {
 }
 
 export function EvalsConsole({ initialData, initialDays }: EvalsConsoleProps) {
+  const searchParams = useSearchParams();
+  const urlDays = parseDaysParam(searchParams.get("days"));
+
   const [data, setData] = useState<EvalsSummaryResponse>(initialData);
-  const [days, setDays] = useState<number>(initialDays ?? initialData.days);
+  const [days, setDays] = useState<number>(initialDays ?? urlDays);
   const [showAllNotes, setShowAllNotes] = useState(false);
   const [showAllRuns, setShowAllRuns] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const requestSeq = useRef(0);
   const committedDataRef = useRef<EvalsSummaryResponse>(initialData);
+  const latestRequestRef = useRef<number | null>(null);
 
-  // URL-backed lookback window: survives refresh, back/forward, and link sharing.
-  useEffect(() => {
-    const params = new URLSearchParams();
-    if (days !== DEFAULT_DAYS) params.set("days", String(days));
-    const query = params.toString();
-    const nextUrl = `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`;
-    window.history.replaceState(window.history.state, "", nextUrl);
-  }, [days]);
-
-  async function refreshEvals(nextDays: number) {
+  const refreshEvals = useCallback(async (nextDays: number) => {
+    latestRequestRef.current = nextDays;
     const seq = ++requestSeq.current;
     setLoading(true);
     setErrorMessage(null);
@@ -127,13 +142,23 @@ export function EvalsConsole({ initialData, initialDays }: EvalsConsoleProps) {
     } finally {
       if (seq === requestSeq.current) {
         setLoading(false);
+        latestRequestRef.current = null;
       }
     }
-  }
+  }, []);
+
+  // Sync lookback window from the URL; on Back/Forward, load the window the URL points to.
+  useEffect(() => {
+    setDays(urlDays);
+    if (urlDays === committedDataRef.current.days) return;
+    if (latestRequestRef.current === urlDays) return;
+    void refreshEvals(urlDays);
+  }, [urlDays, refreshEvals]);
 
   function handleWindowChange(nextDays: number) {
     setDays(nextDays);
     void refreshEvals(nextDays);
+    syncEvalsUrl(nextDays);
   }
 
   const { spend, agents, calibration } = data;
