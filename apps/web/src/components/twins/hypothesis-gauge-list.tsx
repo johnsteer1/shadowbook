@@ -51,9 +51,14 @@ export function HypothesisGaugeList({
           const isSelected = hyp.id === selectedHypothesisId;
           const currentPct = Math.max(0, Math.min(100, Math.round(hyp.current_prob * 100)));
           const thresholdPct = Math.max(0, Math.min(100, Math.round(hyp.breach_threshold * 100)));
+          // Keep the marker inside the track so 0% / 100% thresholds never clip at the edges.
+          const thresholdMarkerPct = Math.min(98, Math.max(2, thresholdPct));
           const history = hyp.history ?? [];
           const latestPoint = history.length > 0 ? history[history.length - 1] : null;
           const latestDelta = latestPoint ? latestPoint.delta : 0;
+          const hasMeaningfulDelta = Math.abs(latestDelta) >= 0.0005;
+          // Risk semantics: when breach is "above", a rising probability is BAD; when "below", falling is BAD.
+          const isBadDelta = hyp.direction === "above" ? latestDelta > 0 : latestDelta < 0;
           const directionLabel =
             hyp.direction === "above"
               ? `Breach if ≥ ${thresholdPct}%`
@@ -65,11 +70,11 @@ export function HypothesisGaugeList({
               type="button"
               onClick={() => onSelectHypothesis(hyp.id)}
               aria-pressed={isSelected}
-              className="block w-full text-left focus-visible:outline-none"
+              className="block w-full cursor-pointer rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
             >
               <Card
                 className={cn(
-                  "transition-all hover:border-zinc-400",
+                  "transition-colors hover:border-zinc-400",
                   isBreached && "border-red-200 bg-red-50/20",
                   isSelected && "ring-1 ring-zinc-900 border-zinc-900",
                 )}
@@ -99,11 +104,11 @@ export function HypothesisGaugeList({
                     </div>
 
                     <div className="flex items-center gap-2 tabular-nums">
-                      {latestPoint && Math.abs(latestDelta) >= 0.0005 ? (
+                      {latestPoint && hasMeaningfulDelta ? (
                         <span
                           className={cn(
                             "rounded px-1.5 py-0.5 font-mono text-xs font-medium",
-                            latestDelta < 0
+                            isBadDelta
                               ? "bg-red-50 text-red-700"
                               : "bg-emerald-50 text-emerald-700",
                           )}
@@ -138,14 +143,14 @@ export function HypothesisGaugeList({
                     <div className="relative h-3 w-full rounded-full bg-zinc-100">
                       <div
                         className={cn(
-                          "h-full rounded-full transition-all",
+                          "h-full rounded-full transition-[width]",
                           isBreached ? "bg-red-600" : "bg-zinc-900",
                         )}
                         style={{ width: `${currentPct}%` }}
                       />
                       <div
                         className="absolute -top-1 bottom-[-4px] w-0.5 bg-red-600"
-                        style={{ left: `${thresholdPct}%` }}
+                        style={{ left: `${thresholdMarkerPct}%` }}
                         title={`Breach threshold: ${thresholdPct}%`}
                       >
                         <span className="absolute -top-1.5 left-1/2 h-2 w-2 -translate-x-1/2 rounded-full border border-white bg-red-600" />

@@ -3,6 +3,7 @@
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { CollapsibleSection } from "@/components/ui/collapsible-section";
 import { type ApiSchemas, apiClient } from "@/lib/api/client";
 import { cn } from "@/lib/utils";
 import {
@@ -15,7 +16,7 @@ import {
   RefreshCw,
   ShieldCheck,
 } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Bar,
   BarChart,
@@ -30,6 +31,9 @@ import {
 type EvalsSummaryResponse = ApiSchemas["EvalsSummaryResponse"];
 
 const DAY_WINDOWS = [7, 30, 90] as const;
+const DEFAULT_DAYS = 30;
+const NOTES_PREVIEW_COUNT = 5;
+const RUNS_PREVIEW_COUNT = 10;
 
 function formatUsd(amount: number | undefined, decimals = 2): string {
   const safe = amount ?? 0;
@@ -77,15 +81,27 @@ function ratingVariant(rating: string): "success" | "destructive" | "warning" | 
 
 interface EvalsConsoleProps {
   initialData: EvalsSummaryResponse;
+  initialDays?: number;
 }
 
-export function EvalsConsole({ initialData }: EvalsConsoleProps) {
+export function EvalsConsole({ initialData, initialDays }: EvalsConsoleProps) {
   const [data, setData] = useState<EvalsSummaryResponse>(initialData);
-  const [days, setDays] = useState<number>(initialData.days);
+  const [days, setDays] = useState<number>(initialDays ?? initialData.days);
+  const [showAllNotes, setShowAllNotes] = useState(false);
+  const [showAllRuns, setShowAllRuns] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const requestSeq = useRef(0);
   const committedDataRef = useRef<EvalsSummaryResponse>(initialData);
+
+  // URL-backed lookback window: survives refresh, back/forward, and link sharing.
+  useEffect(() => {
+    const params = new URLSearchParams();
+    if (days !== DEFAULT_DAYS) params.set("days", String(days));
+    const query = params.toString();
+    const nextUrl = `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`;
+    window.history.replaceState(window.history.state, "", nextUrl);
+  }, [days]);
 
   async function refreshEvals(nextDays: number) {
     const seq = ++requestSeq.current;
@@ -148,6 +164,10 @@ export function EvalsConsole({ initialData }: EvalsConsoleProps) {
   const dailySpend = spend.daily_spend ?? [];
   const recentRuns = agents.recent_runs ?? [];
   const recentFeedback = calibration.recent_feedback ?? [];
+  const visibleFeedback = showAllNotes
+    ? recentFeedback
+    : recentFeedback.slice(0, NOTES_PREVIEW_COUNT);
+  const visibleRuns = showAllRuns ? recentRuns : recentRuns.slice(0, RUNS_PREVIEW_COUNT);
 
   return (
     <div className="space-y-6">
@@ -161,9 +181,10 @@ export function EvalsConsole({ initialData }: EvalsConsoleProps) {
                 key={windowDays}
                 type="button"
                 disabled={loading}
+                aria-pressed={days === windowDays}
                 onClick={() => handleWindowChange(windowDays)}
                 className={cn(
-                  "rounded px-2.5 py-1 text-xs font-medium transition-colors tabular-nums",
+                  "min-h-8 cursor-pointer rounded px-2.5 py-1 text-xs font-medium transition-colors tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                   days === windowDays
                     ? "bg-background text-foreground shadow-xs"
                     : "text-muted-foreground hover:text-foreground",
@@ -183,6 +204,7 @@ export function EvalsConsole({ initialData }: EvalsConsoleProps) {
             type="button"
             variant="outline"
             size="sm"
+            className="min-h-8"
             disabled={loading}
             onClick={() => void refreshEvals(days)}
           >
@@ -203,7 +225,7 @@ export function EvalsConsole({ initialData }: EvalsConsoleProps) {
       ) : null}
 
       {/* KPI Row */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Card>
           <CardHeader className="pb-2">
             <CardDescription className="flex items-center justify-between text-xs uppercase tracking-wider">
@@ -214,7 +236,7 @@ export function EvalsConsole({ initialData }: EvalsConsoleProps) {
               {formatUsd(spend.total_spend_usd, 2)}
             </CardTitle>
           </CardHeader>
-          <CardContent className="space-y-1 text-xs text-muted-foreground tabular-nums">
+          <CardContent className="space-y-1.5 text-xs text-muted-foreground tabular-nums">
             <div className="flex justify-between">
               <span>Parallel API</span>
               <span className="font-medium text-foreground">
@@ -247,24 +269,31 @@ export function EvalsConsole({ initialData }: EvalsConsoleProps) {
               </span>
             </CardTitle>
           </CardHeader>
-          <CardContent className="space-y-2 text-xs text-muted-foreground tabular-nums">
+          <CardContent className="space-y-1.5 text-xs text-muted-foreground tabular-nums">
             <div
-              className="h-2 w-full overflow-hidden rounded-full bg-muted"
+              className="h-2 w-full overflow-hidden rounded-full bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
               role="progressbar"
               tabIndex={0}
               aria-valuenow={Math.round(capPct)}
               aria-valuemin={0}
               aria-valuemax={100}
+              aria-valuetext={`${capPct.toFixed(1)}% of ${formatUsd(spend.parallel_daily_spend_cap_usd, 2)} daily cap utilized`}
               aria-label="24-hour Parallel API spend cap utilization"
             >
               <div
-                className={cn("h-full rounded-full transition-all", capBarColor)}
+                className={cn("h-full rounded-full transition-[width]", capBarColor)}
                 style={{ width: `${capPct}%` }}
               />
             </div>
             <div className="flex justify-between">
               <span>{(spend.parallel_cap_utilization_pct ?? 0).toFixed(1)}% utilized</span>
               <span>Avg {Math.round(spend.avg_latency_ms ?? 0)} ms</span>
+            </div>
+            <div className="flex justify-between border-t border-border pt-1.5">
+              <span>Daily Cap</span>
+              <span className="font-medium text-foreground">
+                {formatUsd(spend.parallel_daily_spend_cap_usd, 2)}
+              </span>
             </div>
           </CardContent>
         </Card>
@@ -279,7 +308,7 @@ export function EvalsConsole({ initialData }: EvalsConsoleProps) {
               {formatUsd(agents.avg_cost_per_run_usd, 4)}
             </CardTitle>
           </CardHeader>
-          <CardContent className="space-y-1 text-xs text-muted-foreground tabular-nums">
+          <CardContent className="space-y-1.5 text-xs text-muted-foreground tabular-nums">
             <div className="flex justify-between">
               <span>Total Runs</span>
               <span className="font-medium text-foreground">
@@ -311,7 +340,7 @@ export function EvalsConsole({ initialData }: EvalsConsoleProps) {
                 : "N/A"}
             </CardTitle>
           </CardHeader>
-          <CardContent className="space-y-1 text-xs text-muted-foreground tabular-nums">
+          <CardContent className="space-y-1.5 text-xs text-muted-foreground tabular-nums">
             <div className="flex justify-between">
               <span>Signal-to-Noise</span>
               <span className="font-medium text-foreground">
@@ -360,7 +389,11 @@ export function EvalsConsole({ initialData }: EvalsConsoleProps) {
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={dailySpend} margin={{ top: 8, right: 16, left: 4, bottom: 8 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#e4e4e7" />
-                    <XAxis dataKey="date" tick={{ fontSize: 11, fill: "#71717a" }} />
+                    <XAxis
+                      dataKey="date"
+                      tick={{ fontSize: 11, fill: "#71717a" }}
+                      minTickGap={24}
+                    />
                     <YAxis
                       tick={{ fontSize: 11, fill: "#71717a" }}
                       tickFormatter={(val: number) => `$${val.toFixed(2)}`}
@@ -376,17 +409,17 @@ export function EvalsConsole({ initialData }: EvalsConsoleProps) {
                     <Legend wrapperStyle={{ fontSize: "12px" }} />
                     <Bar
                       dataKey="parallel_usd"
-                      name="Parallel API ($)"
+                      name="Parallel API"
                       stackId="spend"
                       fill="#18181b"
                     />
                     <Bar
                       dataKey="openrouter_usd"
-                      name="OpenRouter LLM ($)"
+                      name="OpenRouter LLM"
                       stackId="spend"
                       fill="#71717a"
                     />
-                    <Bar dataKey="other_usd" name="Other ($)" stackId="spend" fill="#d4d4d8" />
+                    <Bar dataKey="other_usd" name="Other" stackId="spend" fill="#a1a1aa" />
                   </BarChart>
                 </ResponsiveContainer>
               </div>
@@ -425,35 +458,58 @@ export function EvalsConsole({ initialData }: EvalsConsoleProps) {
             </div>
 
             <div className="border-t border-border pt-4">
-              <p className="mb-2 text-xs font-medium uppercase tracking-wider text-muted-foreground">
-                Recent Calibration Notes
-              </p>
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
+                  Recent Calibration Notes
+                </p>
+                <Badge
+                  variant="secondary"
+                  className="px-1.5 py-0 font-mono text-[11px] tabular-nums"
+                >
+                  {recentFeedback.length}
+                </Badge>
+              </div>
               {recentFeedback.length === 0 ? (
                 <p className="text-xs text-muted-foreground">
                   No analyst calibration feedback logged in the past {committedDays} days.
                 </p>
               ) : (
-                <ul className="space-y-2.5">
-                  {recentFeedback.slice(0, 5).map((item) => (
-                    <li
-                      key={item.id}
-                      className="rounded-md border border-border bg-muted/20 p-2.5 text-xs"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <Badge variant={ratingVariant(item.rating)}>{item.rating}</Badge>
-                        <span className="text-[11px] text-muted-foreground tabular-nums">
-                          {formatTimestamp(item.created_at)}
-                        </span>
-                      </div>
-                      {item.comment ? (
-                        <p className="mt-1.5 text-foreground">{item.comment}</p>
-                      ) : null}
-                      <p className="mt-1 text-[11px] text-muted-foreground">
-                        {item.actor_label ?? "Reviewer"} · {item.channel}
-                      </p>
-                    </li>
-                  ))}
-                </ul>
+                <>
+                  <ul className="space-y-2.5">
+                    {visibleFeedback.map((item) => (
+                      <li
+                        key={item.id}
+                        className="rounded-md border border-border bg-muted/20 p-2.5 text-xs"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <Badge variant={ratingVariant(item.rating)}>{item.rating}</Badge>
+                          <span className="text-[11px] text-muted-foreground tabular-nums">
+                            {formatTimestamp(item.created_at)}
+                          </span>
+                        </div>
+                        {item.comment ? (
+                          <p className="mt-1.5 text-foreground">{item.comment}</p>
+                        ) : null}
+                        <p className="mt-1 text-[11px] text-muted-foreground">
+                          {item.actor_label ?? "Reviewer"} · {item.channel}
+                        </p>
+                      </li>
+                    ))}
+                  </ul>
+                  {recentFeedback.length > NOTES_PREVIEW_COUNT ? (
+                    <div className="mt-3 flex justify-center">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="min-h-8"
+                        onClick={() => setShowAllNotes((prev) => !prev)}
+                      >
+                        {showAllNotes ? "Show fewer" : `Show all ${recentFeedback.length} notes`}
+                      </Button>
+                    </div>
+                  ) : null}
+                </>
               )}
             </div>
           </CardContent>
@@ -461,20 +517,18 @@ export function EvalsConsole({ initialData }: EvalsConsoleProps) {
       </div>
 
       {/* Recent Agent Runs Ledger */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">Recent Agent Runs Ledger</CardTitle>
-          <CardDescription>
-            Execution traces across screener, triage, and deep research agents (raw message payloads
-            omitted).
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          {recentRuns.length === 0 ? (
-            <div className="rounded-md border border-dashed border-border p-6 text-center text-xs text-muted-foreground">
-              No agent runs recorded within the past {committedDays} days.
-            </div>
-          ) : (
+      <CollapsibleSection
+        title="Recent Agent Runs Ledger"
+        description="Execution latency, token spend, and run status"
+        count={recentRuns.length}
+        defaultOpen
+      >
+        {recentRuns.length === 0 ? (
+          <div className="rounded-md border border-dashed border-border p-6 text-center text-xs text-muted-foreground">
+            No agent runs recorded within the past {committedDays} days.
+          </div>
+        ) : (
+          <>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead>
@@ -489,8 +543,8 @@ export function EvalsConsole({ initialData }: EvalsConsoleProps) {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
-                  {recentRuns.map((run) => (
-                    <tr key={run.id} className="align-top">
+                  {visibleRuns.map((run) => (
+                    <tr key={run.id} className="align-top transition-colors hover:bg-muted/40">
                       <td className="whitespace-nowrap py-2.5 pr-3 text-muted-foreground tabular-nums">
                         {formatTimestamp(run.started_at)}
                       </td>
@@ -523,9 +577,22 @@ export function EvalsConsole({ initialData }: EvalsConsoleProps) {
                 </tbody>
               </table>
             </div>
-          )}
-        </CardContent>
-      </Card>
+            {recentRuns.length > RUNS_PREVIEW_COUNT ? (
+              <div className="mt-3 flex justify-center">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="min-h-8"
+                  onClick={() => setShowAllRuns((prev) => !prev)}
+                >
+                  {showAllRuns ? "Show fewer" : `Show all ${recentRuns.length} runs`}
+                </Button>
+              </div>
+            ) : null}
+          </>
+        )}
+      </CollapsibleSection>
     </div>
   );
 }

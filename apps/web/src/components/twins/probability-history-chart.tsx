@@ -33,14 +33,18 @@ interface ChartDatum {
 interface CustomTooltipProps {
   active?: boolean;
   payload?: Array<{ payload: ChartDatum }>;
+  direction?: string;
 }
 
-function ProbabilityTooltip({ active, payload }: CustomTooltipProps) {
+function ProbabilityTooltip({ active, payload, direction = "below" }: CustomTooltipProps) {
   if (!active || !payload || payload.length === 0) {
     return null;
   }
   const point = payload[0]?.payload;
   if (!point) return null;
+
+  const hasDelta = Math.abs(point.delta) >= 0.0005;
+  const isBadDelta = direction === "above" ? point.delta > 0 : point.delta < 0;
 
   return (
     <div className="max-w-xs rounded-md border border-border bg-background p-3 text-xs shadow-md">
@@ -52,11 +56,11 @@ function ProbabilityTooltip({ active, payload }: CustomTooltipProps) {
         <span
           className={cn(
             "font-mono text-xs font-medium",
-            point.delta < 0
-              ? "text-red-700"
-              : point.delta > 0
-                ? "text-emerald-700"
-                : "text-muted-foreground",
+            !hasDelta || point.delta === 0
+              ? "text-muted-foreground"
+              : isBadDelta
+                ? "text-red-700"
+                : "text-emerald-700",
           )}
         >
           ({formatSignedDelta(point.delta)})
@@ -91,13 +95,27 @@ export function ProbabilityHistoryChart({
   }
 
   const history = activeHypothesis.history ?? [];
-  const thresholdPct = Math.round(activeHypothesis.breach_threshold * 100);
+  const thresholdPct = Math.max(
+    0,
+    Math.min(100, Math.round(activeHypothesis.breach_threshold * 100)),
+  );
+  const currentPct = Math.max(0, Math.min(100, Math.round(activeHypothesis.current_prob * 100)));
   const isBreached = activeHypothesis.status === "breached";
+
+  const rawBufferPts =
+    activeHypothesis.direction === "above" ? thresholdPct - currentPct : currentPct - thresholdPct;
+  const bufferPts = Math.abs(rawBufferPts);
+  const bufferLabel = isBreached
+    ? `Breached by ${bufferPts} pts`
+    : `${bufferPts} pts buffer to breach`;
+
+  const rawDateLabels = history.map((pt) => formatShortDate(pt.recorded_at));
+  const hasDuplicateDates = new Set(rawDateLabels).size !== rawDateLabels.length;
 
   const chartData: ChartDatum[] =
     history.length > 0
       ? history.map((pt, idx) => ({
-          label: `${formatShortDate(pt.recorded_at)} #${idx + 1}`,
+          label: hasDuplicateDates ? `${rawDateLabels[idx]} ·${idx + 1}` : rawDateLabels[idx],
           recordedAt: pt.recorded_at,
           probabilityPct: Math.round(pt.new_prob * 1000) / 10,
           delta: pt.delta,
@@ -115,15 +133,31 @@ export function ProbabilityHistoryChart({
 
   return (
     <Card>
-      <CardHeader className="space-y-3">
+      <CardHeader className="space-y-3 pb-3">
         <div className="flex flex-wrap items-start justify-between gap-2">
-          <div>
+          <div className="min-w-0">
             <CardTitle className="text-base">Probability History & Breach Line</CardTitle>
-            <CardDescription className="mt-0.5 text-xs">{activeHypothesis.title}</CardDescription>
+            <CardDescription className="mt-0.5 line-clamp-1 text-xs">
+              {activeHypothesis.title}
+            </CardDescription>
           </div>
-          <Badge variant={isBreached ? "destructive" : "outline"} className="tabular-nums">
-            Breach {activeHypothesis.direction === "above" ? "≥" : "≤"} {thresholdPct}%
-          </Badge>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span
+              className={cn(
+                "rounded border px-1.5 py-0.5 font-mono text-[11px] font-medium tabular-nums",
+                isBreached
+                  ? "border-red-200 bg-red-50 text-red-700"
+                  : bufferPts <= 10
+                    ? "border-amber-200 bg-amber-50 text-amber-800"
+                    : "border-border bg-muted/50 text-muted-foreground",
+              )}
+            >
+              {bufferLabel}
+            </span>
+            <Badge variant={isBreached ? "destructive" : "outline"} className="tabular-nums">
+              Breach {activeHypothesis.direction === "above" ? "≥" : "≤"} {thresholdPct}%
+            </Badge>
+          </div>
         </div>
 
         {hypotheses.length > 1 ? (
@@ -135,15 +169,20 @@ export function ProbabilityHistoryChart({
                   key={hyp.id}
                   type="button"
                   onClick={() => onSelectHypothesis(hyp.id)}
+                  title={hyp.title}
+                  aria-pressed={selected}
                   className={cn(
-                    "rounded-md border px-2.5 py-1 text-xs font-medium transition-colors",
+                    "inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1",
                     selected
                       ? "border-primary bg-primary text-primary-foreground"
                       : "border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground",
                   )}
                 >
-                  H{index + 1}: {hyp.category}
-                  {hyp.status === "breached" ? " • Breached" : ""}
+                  <span className="font-mono">H{index + 1}</span>
+                  <span className="max-w-[110px] truncate">{hyp.category}</span>
+                  {hyp.status === "breached" ? (
+                    <span className="h-1.5 w-1.5 rounded-full bg-red-500" aria-label="Breached" />
+                  ) : null}
                 </button>
               );
             })}
@@ -165,6 +204,8 @@ export function ProbabilityHistoryChart({
               <CartesianGrid strokeDasharray="3 3" stroke="#e4e4e7" />
               <XAxis
                 dataKey="label"
+                minTickGap={28}
+                interval="preserveStartEnd"
                 tick={{ fontSize: 11, fill: "#71717a" }}
                 tickLine={false}
                 axisLine={{ stroke: "#e4e4e7" }}
@@ -178,7 +219,7 @@ export function ProbabilityHistoryChart({
                 axisLine={{ stroke: "#e4e4e7" }}
                 width={42}
               />
-              <Tooltip content={<ProbabilityTooltip />} />
+              <Tooltip content={<ProbabilityTooltip direction={activeHypothesis.direction} />} />
               <ReferenceLine
                 y={thresholdPct}
                 stroke="#dc2626"

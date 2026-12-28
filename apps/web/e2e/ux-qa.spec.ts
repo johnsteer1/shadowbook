@@ -108,6 +108,32 @@ test("access gate popover opens with dialog role and closes on Escape", async ({
   }
 });
 
+test("selecting a recent screen syncs ?run= URL param and survives full page reload", async ({
+  page,
+}) => {
+  await page.goto("/screen", { waitUntil: "networkidle" });
+  const recentButtons = page.locator("button[aria-pressed]");
+  const count = await recentButtons.count();
+  test.skip(count < 2, "Requires at least 2 seeded recent public screens");
+
+  // Auto-selected first run should already populate ?run=
+  expect(page.url()).toContain("?run=");
+
+  // Click second recent screen and verify URL updates immediately
+  const secondTitle = (await recentButtons.nth(1).locator("p").first().textContent())?.trim() ?? "";
+  expect(secondTitle.length).toBeGreaterThan(3);
+  await recentButtons.nth(1).click();
+  await expect(recentButtons.nth(1)).toHaveAttribute("aria-pressed", "true");
+  const urlAfterClick = page.url();
+  expect(urlAfterClick).toContain("?run=");
+
+  // Full page reload must preserve the exact selected run
+  await page.reload({ waitUntil: "networkidle" });
+  expect(page.url()).toBe(urlAfterClick);
+  await expect(recentButtons.nth(1)).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("heading", { name: secondTitle })).toBeVisible();
+});
+
 test("mobile viewport has accessible navigation and zero horizontal overflow", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
 
@@ -128,5 +154,83 @@ test("mobile viewport has accessible navigation and zero horizontal overflow", a
       overflow.scrollWidth,
       `Horizontal overflow on mobile ${route}: ${overflow.scrollWidth} > ${overflow.clientWidth}`,
     ).toBeLessThanOrEqual(overflow.clientWidth + 1);
+  }
+});
+
+test("screener composer defaults to compact bar when recent runs exist and toggles cleanly", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/screen", { waitUntil: "networkidle" });
+  const recentCount = await page.locator("button[aria-pressed]").count();
+  test.skip(recentCount < 1, "Requires at least 1 seeded recent public screen");
+
+  // Collapsed by default when an archived run is loaded
+  await expect(page.locator("#deal-prompt")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /New Screen/i })).toBeVisible();
+
+  // Clicking New Screen expands the horizontal composer
+  await page.getByRole("button", { name: /New Screen/i }).click();
+  await expect(page.locator("#deal-prompt")).toBeVisible();
+
+  // Clicking Hide Form collapses it back
+  await page.getByRole("button", { name: /Hide Form|Collapse/i }).click();
+  await expect(page.locator("#deal-prompt")).toHaveCount(0);
+});
+
+test("URL-backed filter state persists across reload on /, /radar, and /evals", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  // Home gallery sort state
+  await page.goto("/", { waitUntil: "networkidle" });
+  const recentlyUpdatedBtn = page.getByRole("button", { name: /Recently Updated/i });
+  if ((await recentlyUpdatedBtn.count()) > 0) {
+    await recentlyUpdatedBtn.click();
+    expect(page.url()).toContain("sort=updated");
+    await page.reload({ waitUntil: "networkidle" });
+    await expect(recentlyUpdatedBtn).toHaveAttribute("aria-pressed", "true");
+  }
+
+  // Radar lookback state
+  await page.goto("/radar", { waitUntil: "networkidle" });
+  await page.getByRole("button", { name: "180D" }).click();
+  expect(page.url()).toContain("days=180");
+  await page.reload({ waitUntil: "networkidle" });
+  await expect(page.getByRole("button", { name: "180D" })).toHaveAttribute("aria-pressed", "true");
+
+  // Evals lookback state
+  await page.goto("/evals", { waitUntil: "networkidle" });
+  await page.getByRole("button", { name: "90D" }).click();
+  expect(page.url()).toContain("days=90");
+  await page.reload({ waitUntil: "networkidle" });
+  await expect(page.getByRole("button", { name: "90D" })).toHaveAttribute("aria-pressed", "true");
+});
+
+test("tablet, laptop, desktop, and ultrawide viewports render without horizontal overflow", async ({
+  page,
+}) => {
+  const viewports = [
+    { name: "ipad-portrait", width: 768, height: 1024 },
+    { name: "ipad-landscape", width: 1024, height: 768 },
+    { name: "laptop-1280", width: 1280, height: 800 },
+    { name: "desktop-1920", width: 1920, height: 1080 },
+    { name: "ultrawide-2560", width: 2560, height: 1080 },
+  ];
+
+  for (const vp of viewports) {
+    await page.setViewportSize({ width: vp.width, height: vp.height });
+    for (const route of ["/", "/screen", "/radar", "/evals"]) {
+      await page.goto(route, { waitUntil: "networkidle" });
+      const overflow = await page.evaluate(() => ({
+        scrollWidth: document.documentElement.scrollWidth,
+        clientWidth: document.documentElement.clientWidth,
+      }));
+      expect(
+        overflow.scrollWidth,
+        `Horizontal overflow on ${vp.name} ${route}: ${overflow.scrollWidth} > ${overflow.clientWidth}`,
+      ).toBeLessThanOrEqual(overflow.clientWidth + 1);
+    }
   }
 });

@@ -2,7 +2,14 @@ import { PrintBriefButton } from "@/components/briefs/print-brief-button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { type ApiSchemas, createServerApiClient } from "@/lib/api/client";
-import { AlertTriangle, ArrowLeft, ExternalLink, FileText, ShieldCheck } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowLeft,
+  ChevronRight,
+  ExternalLink,
+  FileText,
+  ShieldCheck,
+} from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
@@ -89,6 +96,20 @@ function severityBadgeVariant(
   return "secondary";
 }
 
+function severityAccentClass(severity: string): string {
+  const normalized = severity.toLowerCase();
+  if (normalized === "critical" || normalized === "alert" || normalized === "high") {
+    return "border-l-2 border-l-red-500";
+  }
+  if (normalized === "warning" || normalized === "medium") {
+    return "border-l-2 border-l-amber-500";
+  }
+  if (normalized === "info" || normalized === "low") {
+    return "border-l-2 border-l-zinc-300";
+  }
+  return "border-l-2 border-l-border";
+}
+
 export default async function PermalinkBriefPage({
   params,
 }: {
@@ -103,7 +124,7 @@ export default async function PermalinkBriefPage({
 
   if (!result.ok) {
     return (
-      <div className="mx-auto max-w-4xl space-y-6">
+      <div className="mx-auto max-w-5xl space-y-5">
         <Link
           href="/"
           className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
@@ -139,9 +160,10 @@ export default async function PermalinkBriefPage({
   const sourceUrls = (brief.public_source_urls ?? [])
     .map((url) => url.trim())
     .filter(isSafeHttpUrl);
+  const activeBreaches = hypotheses.filter((hyp) => hyp.status.toLowerCase() === "breached").length;
 
   return (
-    <article className="mx-auto max-w-4xl space-y-6">
+    <article className="mx-auto max-w-5xl space-y-5">
       {/* Screen-Only Action Bar */}
       <div className="no-print flex flex-col gap-3 rounded-lg border border-border bg-card px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-wrap items-center gap-2">
@@ -152,7 +174,7 @@ export default async function PermalinkBriefPage({
             <ArrowLeft className="h-3.5 w-3.5" />
             {brief.twin_slug ? "Back to Deal Digital Twin" : "All Showcase Twins"}
           </Link>
-          <span className="text-border">|</span>
+          <span className="h-4 w-px bg-border" aria-hidden="true" />
           <Badge variant="outline">
             {brief.resolved_kind === "event" ? "Event Alert Brief" : "Deal Twin Brief"}
           </Badge>
@@ -162,7 +184,7 @@ export default async function PermalinkBriefPage({
       </div>
 
       {/* Institutional Masthead */}
-      <header className="space-y-4 rounded-lg border border-border bg-card p-6">
+      <header className="space-y-4 rounded-lg border border-border bg-card p-4 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
           <div className="flex items-center gap-2">
             <FileText className="h-4 w-4 text-foreground" />
@@ -179,6 +201,10 @@ export default async function PermalinkBriefPage({
           <div className="flex flex-wrap items-center gap-2">
             <Badge variant="secondary">{brief.asset_class}</Badge>
             <Badge variant="outline">{brief.status}</Badge>
+            <span className="text-xs text-muted-foreground">
+              {brief.market}
+              {brief.submarket ? ` · ${brief.submarket}` : ""}
+            </span>
           </div>
           <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">{brief.title}</h1>
           <p className="text-sm text-muted-foreground">{brief.subtitle}</p>
@@ -186,19 +212,22 @@ export default async function PermalinkBriefPage({
 
         <dl className="grid grid-cols-2 gap-4 border-t border-border pt-4 text-xs sm:grid-cols-4">
           <div>
-            <dt className="text-muted-foreground">Market</dt>
-            <dd className="mt-0.5 font-medium text-foreground">
-              {brief.market}
-              {brief.submarket ? ` · ${brief.submarket}` : ""}
+            <dt className="text-muted-foreground">Active Breaches</dt>
+            <dd
+              className={`mt-0.5 font-semibold tabular-nums ${
+                activeBreaches > 0 ? "text-destructive" : "text-foreground"
+              }`}
+            >
+              {activeBreaches}
             </dd>
-          </div>
-          <div>
-            <dt className="text-muted-foreground">Asset Class</dt>
-            <dd className="mt-0.5 font-medium text-foreground">{brief.asset_class}</dd>
           </div>
           <div>
             <dt className="text-muted-foreground">Tracked Hypotheses</dt>
             <dd className="mt-0.5 font-medium text-foreground tabular-nums">{hypotheses.length}</dd>
+          </div>
+          <div>
+            <dt className="text-muted-foreground">Key Events</dt>
+            <dd className="mt-0.5 font-medium text-foreground tabular-nums">{keyEvents.length}</dd>
           </div>
           <div>
             <dt className="text-muted-foreground">Verified Public Sources</dt>
@@ -208,7 +237,7 @@ export default async function PermalinkBriefPage({
       </header>
 
       {/* Thesis Summary & Executive Highlights */}
-      <section className="break-inside-avoid rounded-lg border border-border bg-card p-6">
+      <section className="rounded-lg border border-border bg-card p-4 sm:p-6">
         <h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">
           Underwriting Thesis &amp; Executive Highlights
         </h2>
@@ -229,7 +258,7 @@ export default async function PermalinkBriefPage({
       </section>
 
       {/* Underwriting Hypotheses Table */}
-      <section className="break-inside-avoid rounded-lg border border-border bg-card p-6">
+      <section className="rounded-lg border border-border bg-card p-4 sm:p-6">
         <div className="mb-4 flex items-center justify-between">
           <div>
             <h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">
@@ -259,7 +288,7 @@ export default async function PermalinkBriefPage({
               </thead>
               <tbody className="divide-y divide-border">
                 {hypotheses.map((hyp) => (
-                  <tr key={hyp.id} className="align-top">
+                  <tr key={hyp.id} className="break-inside-avoid align-top">
                     <td className="py-3 pr-3">
                       <p className="font-medium text-foreground">{hyp.title}</p>
                       {hyp.evidence_summary ? (
@@ -287,7 +316,7 @@ export default async function PermalinkBriefPage({
       </section>
 
       {/* Cited Key Events */}
-      <section className="rounded-lg border border-border bg-card p-6">
+      <section className="rounded-lg border border-border bg-card p-4 sm:p-6">
         <h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">
           Key Market Signals &amp; Public Citations
         </h2>
@@ -298,61 +327,76 @@ export default async function PermalinkBriefPage({
           </p>
         ) : (
           <div className="mt-4 space-y-4">
-            {keyEvents.map((ev) => (
-              <div
-                key={ev.id}
-                className="break-inside-avoid rounded-md border border-border bg-muted/15 p-4"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Badge variant={severityBadgeVariant(ev.severity)}>{ev.severity}</Badge>
-                    <span className="font-mono text-[11px] uppercase text-muted-foreground">
-                      {ev.source}
+            {keyEvents.map((ev) => {
+              const citations = ev.citations ?? [];
+              return (
+                <div
+                  key={ev.id}
+                  className={`break-inside-avoid rounded-md border border-border bg-muted/15 p-4 ${severityAccentClass(ev.severity)}`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge variant={severityBadgeVariant(ev.severity)}>{ev.severity}</Badge>
+                      <span className="font-mono text-[11px] uppercase text-muted-foreground">
+                        {ev.source}
+                      </span>
+                    </div>
+                    <span className="text-[11px] text-muted-foreground tabular-nums">
+                      {formatDateTime(ev.occurred_at)}
                     </span>
                   </div>
-                  <span className="text-[11px] text-muted-foreground tabular-nums">
-                    {formatDateTime(ev.occurred_at)}
-                  </span>
+
+                  <h3 className="mt-2 text-sm font-semibold text-foreground">{ev.title}</h3>
+                  {ev.summary ? (
+                    <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                      {ev.summary}
+                    </p>
+                  ) : null}
+
+                  {citations.length > 0 ? (
+                    <details data-print-open className="group mt-3 border-t border-border pt-2.5">
+                      <summary className="flex cursor-pointer list-none items-center gap-1.5 text-[11px] font-medium text-muted-foreground hover:text-foreground">
+                        <ChevronRight
+                          className="h-3.5 w-3.5 transition-transform group-open:rotate-90"
+                          aria-hidden="true"
+                        />
+                        {citations.length} cited {citations.length === 1 ? "source" : "sources"}
+                      </summary>
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        {citations.map((cit, idx) =>
+                          isSafeHttpUrl(cit.url) ? (
+                            <a
+                              key={`${ev.id}-cit-${idx}`}
+                              href={cit.url.trim()}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              title={cit.url.trim()}
+                              className="inline-flex items-center gap-1 rounded border border-border bg-background px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-accent"
+                            >
+                              {cit.title}
+                              <ExternalLink className="h-3 w-3 text-muted-foreground" />
+                            </a>
+                          ) : (
+                            <span
+                              key={`${ev.id}-cit-${idx}`}
+                              className="inline-flex items-center rounded border border-border bg-background px-2 py-0.5 text-[11px] text-muted-foreground"
+                            >
+                              {cit.title}
+                            </span>
+                          ),
+                        )}
+                      </div>
+                    </details>
+                  ) : null}
                 </div>
-
-                <h3 className="mt-2 text-sm font-semibold text-foreground">{ev.title}</h3>
-                {ev.summary ? (
-                  <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{ev.summary}</p>
-                ) : null}
-
-                {(ev.citations ?? []).length > 0 ? (
-                  <div className="mt-3 flex flex-wrap gap-2 border-t border-border pt-2.5">
-                    {(ev.citations ?? []).map((cit, idx) =>
-                      isSafeHttpUrl(cit.url) ? (
-                        <a
-                          key={`${ev.id}-cit-${idx}`}
-                          href={cit.url.trim()}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 rounded border border-border bg-background px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-accent"
-                        >
-                          {cit.title}
-                          <ExternalLink className="h-3 w-3 text-muted-foreground" />
-                        </a>
-                      ) : (
-                        <span
-                          key={`${ev.id}-cit-${idx}`}
-                          className="inline-flex items-center rounded border border-border bg-background px-2 py-0.5 text-[11px] text-muted-foreground"
-                        >
-                          {cit.title}
-                        </span>
-                      ),
-                    )}
-                  </div>
-                ) : null}
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </section>
 
       {/* Public-Data Provenance Footer */}
-      <footer className="break-inside-avoid rounded-lg border border-border bg-muted/25 p-5 text-xs">
+      <footer className="rounded-lg border border-border bg-muted/25 p-4 text-xs sm:p-6">
         <div className="flex items-center gap-2 font-semibold text-foreground">
           <ShieldCheck className="h-4 w-4 text-emerald-700" />
           <span>Public-Data Provenance &amp; Disclosure</span>
@@ -361,23 +405,53 @@ export default async function PermalinkBriefPage({
 
         {sourceUrls.length > 0 ? (
           <div className="mt-3 border-t border-border pt-3">
-            <p className="font-medium text-foreground">
-              Verified Public Source URLs ({sourceUrls.length})
-            </p>
-            <ul className="mt-1.5 space-y-1">
-              {sourceUrls.map((url) => (
-                <li key={url} className="truncate font-mono text-[11px]">
-                  <a
-                    href={url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-                  >
-                    {url}
-                  </a>
-                </li>
-              ))}
-            </ul>
+            {sourceUrls.length > 3 ? (
+              <details data-print-open className="group">
+                <summary className="flex cursor-pointer list-none items-center gap-1.5 font-medium text-foreground">
+                  <ChevronRight
+                    className="h-3.5 w-3.5 text-muted-foreground transition-transform group-open:rotate-90"
+                    aria-hidden="true"
+                  />
+                  Verified Public Source URLs ({sourceUrls.length})
+                </summary>
+                <ul className="mt-2 space-y-1">
+                  {sourceUrls.map((url) => (
+                    <li key={url} className="truncate font-mono text-[11px]">
+                      <a
+                        href={url}
+                        title={url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                      >
+                        {url}
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            ) : (
+              <>
+                <p className="font-medium text-foreground">
+                  Verified Public Source URLs ({sourceUrls.length})
+                </p>
+                <ul className="mt-1.5 space-y-1">
+                  {sourceUrls.map((url) => (
+                    <li key={url} className="truncate font-mono text-[11px]">
+                      <a
+                        href={url}
+                        title={url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                      >
+                        {url}
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
           </div>
         ) : null}
       </footer>

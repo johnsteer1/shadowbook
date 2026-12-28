@@ -3,6 +3,7 @@
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { CollapsibleSection } from "@/components/ui/collapsible-section";
 import { type ApiSchemas, apiClient } from "@/lib/api/client";
 import { cn } from "@/lib/utils";
 import {
@@ -16,7 +17,7 @@ import {
   Radar,
   RefreshCw,
 } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   CartesianGrid,
   Legend,
@@ -32,6 +33,9 @@ type RadarResponse = ApiSchemas["RadarResponse"];
 type SignalType = ApiSchemas["RadarSignalSummary"]["signal_type"];
 
 const DAY_OPTIONS = [30, 90, 180, 365] as const;
+const DEFAULT_DAYS = 90;
+const SNAPSHOT_PREVIEW_COUNT = 8;
+const ENTITY_PREVIEW_COUNT = 6;
 
 const SIGNAL_COLORS: Record<SignalType, string> = {
   permits: "#18181b",
@@ -74,6 +78,16 @@ function formatDateLabel(iso: string | null | undefined): string {
   });
 }
 
+function formatChartDateLabel(iso: string): string {
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return iso;
+  return parsed.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  });
+}
+
 function isSafeHttpUrl(url: string | null | undefined): url is string {
   if (!url) return false;
   const trimmed = url.trim();
@@ -100,20 +114,48 @@ function getDeltaVariant(
 
 interface RadarDashboardProps {
   initialData: RadarResponse;
+  initialDays?: number;
+  initialMarket?: string;
+  initialSignal?: SignalType | null;
+  initialChartMode?: "delta_pct" | "metric_value";
 }
 
-export function RadarDashboard({ initialData }: RadarDashboardProps) {
+export function RadarDashboard({
+  initialData,
+  initialDays,
+  initialMarket,
+  initialSignal,
+  initialChartMode,
+}: RadarDashboardProps) {
   const [data, setData] = useState<RadarResponse>(initialData);
   const [selectedSignal, setSelectedSignal] = useState<SignalType | null>(
-    initialData.signal_type_filter ?? null,
+    initialSignal !== undefined ? initialSignal : (initialData.signal_type_filter ?? null),
   );
-  const [selectedMarket, setSelectedMarket] = useState<string>(initialData.market_filter ?? "");
-  const [days, setDays] = useState<number>(initialData.days);
-  const [chartMode, setChartMode] = useState<"delta_pct" | "metric_value">("delta_pct");
+  const [selectedMarket, setSelectedMarket] = useState<string>(
+    initialMarket !== undefined ? initialMarket : (initialData.market_filter ?? ""),
+  );
+  const [days, setDays] = useState<number>(initialDays ?? initialData.days);
+  const [chartMode, setChartMode] = useState<"delta_pct" | "metric_value">(
+    initialChartMode ?? "delta_pct",
+  );
+  const [showAllSnapshots, setShowAllSnapshots] = useState(false);
+  const [showAllEntities, setShowAllEntities] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const requestSeq = useRef(0);
   const committedDataRef = useRef<RadarResponse>(initialData);
+
+  // URL-backed filter state: survives refresh, back/forward, and link sharing.
+  useEffect(() => {
+    const params = new URLSearchParams();
+    if (days !== DEFAULT_DAYS) params.set("days", String(days));
+    if (selectedMarket) params.set("market", selectedMarket);
+    if (selectedSignal) params.set("signal", selectedSignal);
+    if (selectedSignal && chartMode === "metric_value") params.set("mode", "metric_value");
+    const query = params.toString();
+    const nextUrl = `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`;
+    window.history.replaceState(window.history.state, "", nextUrl);
+  }, [days, selectedMarket, selectedSignal, chartMode]);
 
   function rollbackControlsToCommitted() {
     const committed = committedDataRef.current;
@@ -264,11 +306,16 @@ export function RadarDashboard({ initialData }: RadarDashboardProps) {
   const snapshots = data.recent_snapshots ?? [];
   const entities = data.public_entities ?? [];
   const availableMarkets = data.available_markets ?? [];
+  const visibleSnapshots = showAllSnapshots
+    ? snapshots
+    : snapshots.slice(0, SNAPSHOT_PREVIEW_COUNT);
+  const visibleEntities = showAllEntities ? entities : entities.slice(0, ENTITY_PREVIEW_COUNT);
+  const chartDot = chartData.length <= 24 ? { r: 2.5 } : false;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {/* Controls Bar */}
-      <div className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-3 rounded-lg border border-border bg-card p-3 sm:flex-row sm:items-center sm:justify-between sm:px-4">
         <div className="flex flex-wrap items-center gap-2">
           <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
             <Filter className="h-3.5 w-3.5" />
@@ -280,7 +327,7 @@ export function RadarDashboard({ initialData }: RadarDashboardProps) {
             value={selectedMarket}
             onChange={(e) => handleMarketChange(e.target.value)}
             disabled={loading}
-            className="h-8 rounded-md border border-input bg-background px-2.5 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+            className="h-9 rounded-md border border-input bg-background px-2.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <option value="">All Markets</option>
             {availableMarkets.map((mkt) => (
@@ -296,9 +343,10 @@ export function RadarDashboard({ initialData }: RadarDashboardProps) {
                 key={windowDays}
                 type="button"
                 disabled={loading}
+                aria-pressed={days === windowDays}
                 onClick={() => handleDaysChange(windowDays)}
                 className={cn(
-                  "rounded px-2.5 py-1 text-xs font-medium transition-colors tabular-nums",
+                  "min-h-8 cursor-pointer rounded px-2.5 py-1 text-xs font-medium transition-colors tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                   days === windowDays
                     ? "bg-background text-foreground shadow-xs"
                     : "text-muted-foreground hover:text-foreground",
@@ -314,6 +362,7 @@ export function RadarDashboard({ initialData }: RadarDashboardProps) {
               type="button"
               variant="ghost"
               size="sm"
+              className="min-h-8"
               disabled={loading}
               onClick={() => handleSelectSignal(null)}
             >
@@ -331,6 +380,7 @@ export function RadarDashboard({ initialData }: RadarDashboardProps) {
             type="button"
             variant="outline"
             size="sm"
+            className="min-h-8"
             disabled={loading}
             onClick={() =>
               void fetchRadar({
@@ -358,23 +408,25 @@ export function RadarDashboard({ initialData }: RadarDashboardProps) {
 
       {/* 5 Compounding Signal Summary Cards */}
       <section aria-label="Compounding alt-data signal tracks">
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-5">
           {signals.map((sig) => {
             const isSelected = selectedSignal === sig.signal_type;
             const deltaVariant = getDeltaVariant(sig.signal_type, sig.delta_pct);
+            const metricName = sig.latest_metric_name ?? sig.label;
             return (
               <Card
                 key={sig.signal_type}
                 className={cn(
-                  "flex flex-col justify-between transition-colors",
+                  "flex cursor-pointer flex-col justify-between border-l-2 transition-colors",
                   isSelected ? "border-zinc-900 ring-1 ring-zinc-900" : "hover:border-zinc-400",
                 )}
+                style={{ borderLeftColor: SIGNAL_COLORS[sig.signal_type] }}
               >
                 <button
                   type="button"
                   onClick={() => handleSelectSignal(sig.signal_type)}
                   disabled={loading}
-                  className="flex h-full w-full flex-col justify-between p-4 text-left"
+                  className="flex h-full w-full cursor-pointer flex-col justify-between rounded-lg p-4 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
                 >
                   <div className="space-y-2">
                     <div className="flex items-center justify-between gap-2">
@@ -408,8 +460,11 @@ export function RadarDashboard({ initialData }: RadarDashboardProps) {
                           </span>
                         ) : null}
                       </p>
-                      <p className="mt-0.5 line-clamp-1 text-xs font-medium text-foreground">
-                        {sig.latest_metric_name ?? sig.label}
+                      <p
+                        title={metricName}
+                        className="mt-0.5 line-clamp-1 text-xs font-medium text-foreground"
+                      >
+                        {metricName}
                       </p>
                     </div>
                   </div>
@@ -431,7 +486,7 @@ export function RadarDashboard({ initialData }: RadarDashboardProps) {
                       href={sig.latest_source_url.trim()}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground hover:text-foreground hover:underline"
+                      className="inline-flex min-h-8 items-center gap-1 text-[11px] font-medium text-muted-foreground hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       Latest public source
                       <ExternalLink className="h-3 w-3" />
@@ -465,7 +520,7 @@ export function RadarDashboard({ initialData }: RadarDashboardProps) {
                 type="button"
                 onClick={() => setChartMode("delta_pct")}
                 className={cn(
-                  "rounded px-2.5 py-1 text-xs font-medium",
+                  "min-h-8 cursor-pointer rounded px-2.5 py-1 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                   effectiveChartMode === "delta_pct"
                     ? "bg-background text-foreground shadow-xs"
                     : "text-muted-foreground hover:text-foreground",
@@ -477,7 +532,7 @@ export function RadarDashboard({ initialData }: RadarDashboardProps) {
                 type="button"
                 onClick={() => setChartMode("metric_value")}
                 className={cn(
-                  "rounded px-2.5 py-1 text-xs font-medium",
+                  "min-h-8 cursor-pointer rounded px-2.5 py-1 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                   effectiveChartMode === "metric_value"
                     ? "bg-background text-foreground shadow-xs"
                     : "text-muted-foreground hover:text-foreground",
@@ -518,7 +573,12 @@ export function RadarDashboard({ initialData }: RadarDashboardProps) {
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart data={chartData} margin={{ top: 8, right: 16, left: 4, bottom: 8 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#e4e4e7" />
-                  <XAxis dataKey="date" tick={{ fontSize: 11, fill: "#71717a" }} />
+                  <XAxis
+                    dataKey="date"
+                    tick={{ fontSize: 11, fill: "#71717a" }}
+                    minTickGap={32}
+                    tickFormatter={(value: string) => formatChartDateLabel(value)}
+                  />
                   <YAxis
                     tick={{ fontSize: 11, fill: "#71717a" }}
                     tickFormatter={(val: number) =>
@@ -542,7 +602,8 @@ export function RadarDashboard({ initialData }: RadarDashboardProps) {
                       name={SIGNAL_SHORT_LABELS[sigKey]}
                       stroke={SIGNAL_COLORS[sigKey]}
                       strokeWidth={2}
-                      dot={{ r: 3 }}
+                      dot={chartDot}
+                      activeDot={{ r: 4 }}
                       connectNulls
                     />
                   ))}
@@ -553,23 +614,21 @@ export function RadarDashboard({ initialData }: RadarDashboardProps) {
         </CardContent>
       </Card>
 
-      {/* Public Signal Evidence Ledger + Tracked Public Entities */}
+      {/* Public Evidence Ledger + Tracked Public Entities */}
       <div className="grid gap-6 lg:grid-cols-3">
-        {/* Evidence Ledger (2 cols) */}
-        <Card className="min-w-0 lg:col-span-2">
-          <CardHeader>
-            <CardTitle className="text-base">Public Signal Evidence Ledger</CardTitle>
-            <CardDescription>
-              Verifiable public-source alt-data observations with baseline deltas and outbound
-              provenance links.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            {snapshots.length === 0 ? (
-              <div className="rounded-md border border-dashed border-border p-6 text-center text-xs text-muted-foreground">
-                No recent alt-data snapshots recorded for the current selection.
-              </div>
-            ) : (
+        <CollapsibleSection
+          title="Public Evidence Ledger"
+          description="Raw time-series observations with source citations"
+          count={snapshots.length}
+          defaultOpen
+          className="min-w-0 lg:col-span-2"
+        >
+          {snapshots.length === 0 ? (
+            <div className="rounded-md border border-dashed border-border p-6 text-center text-xs text-muted-foreground">
+              No recent alt-data snapshots recorded for the current selection.
+            </div>
+          ) : (
+            <>
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead>
@@ -583,8 +642,8 @@ export function RadarDashboard({ initialData }: RadarDashboardProps) {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
-                    {snapshots.map((snap) => (
-                      <tr key={snap.id} className="align-top">
+                    {visibleSnapshots.map((snap) => (
+                      <tr key={snap.id} className="align-top transition-colors hover:bg-muted/40">
                         <td className="whitespace-nowrap py-2.5 pr-3 text-muted-foreground tabular-nums">
                           {formatDateLabel(snap.captured_at)}
                         </td>
@@ -616,7 +675,7 @@ export function RadarDashboard({ initialData }: RadarDashboardProps) {
                               href={snap.source_url.trim()}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 font-medium text-foreground underline-offset-4 hover:underline"
+                              className="inline-flex items-center gap-1 font-medium text-foreground underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                             >
                               Verify
                               <ExternalLink className="h-3 w-3" />
@@ -630,31 +689,42 @@ export function RadarDashboard({ initialData }: RadarDashboardProps) {
                   </tbody>
                 </table>
               </div>
-            )}
-          </CardContent>
-        </Card>
+              {snapshots.length > SNAPSHOT_PREVIEW_COUNT ? (
+                <div className="mt-3 flex justify-center">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="min-h-8"
+                    onClick={() => setShowAllSnapshots((prev) => !prev)}
+                  >
+                    {showAllSnapshots
+                      ? "Show fewer observations"
+                      : `Show all ${snapshots.length} observations`}
+                  </Button>
+                </div>
+              ) : null}
+            </>
+          )}
+        </CollapsibleSection>
 
-        {/* Tracked Public Entities (1 col) */}
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-base">
-              <Building2 className="h-4 w-4 text-muted-foreground" />
-              Tracked Public Entities
-            </CardTitle>
-            <CardDescription>
-              Public REITs, developers, operators, and municipal counterparties.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            {entities.length === 0 ? (
-              <div className="rounded-md border border-dashed border-border p-6 text-center text-xs text-muted-foreground">
-                {committedMarket
-                  ? `No tracked public entities in ${committedMarket}.`
-                  : "No tracked public entities in the selected market."}
-              </div>
-            ) : (
+        <CollapsibleSection
+          title="Tracked Public Entities"
+          description="Public REITs, developers, operators, and municipal counterparties"
+          icon={<Building2 className="h-4 w-4" />}
+          count={entities.length}
+          defaultOpen
+        >
+          {entities.length === 0 ? (
+            <div className="rounded-md border border-dashed border-border p-6 text-center text-xs text-muted-foreground">
+              {committedMarket
+                ? `No tracked public entities in ${committedMarket}.`
+                : "No tracked public entities in the selected market."}
+            </div>
+          ) : (
+            <>
               <ul className="divide-y divide-border">
-                {entities.map((entity) => (
+                {visibleEntities.map((entity) => (
                   <li key={entity.id} className="flex items-start justify-between gap-3 py-3">
                     <div className="min-w-0 space-y-1">
                       <div className="flex items-center gap-1.5">
@@ -673,7 +743,7 @@ export function RadarDashboard({ initialData }: RadarDashboardProps) {
                           href={entity.website_url.trim()}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground hover:underline"
+                          className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         >
                           Public filings / portal
                           <ExternalLink className="h-3 w-3" />
@@ -686,9 +756,22 @@ export function RadarDashboard({ initialData }: RadarDashboardProps) {
                   </li>
                 ))}
               </ul>
-            )}
-          </CardContent>
-        </Card>
+              {entities.length > ENTITY_PREVIEW_COUNT ? (
+                <div className="mt-3 flex justify-center">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="min-h-8"
+                    onClick={() => setShowAllEntities((prev) => !prev)}
+                  >
+                    {showAllEntities ? "Show fewer" : `Show all ${entities.length}`}
+                  </Button>
+                </div>
+              ) : null}
+            </>
+          )}
+        </CollapsibleSection>
       </div>
     </div>
   );
