@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ipaddress
 import uuid
 from collections.abc import Sequence
 from types import TracebackType
@@ -17,6 +16,13 @@ from shadowbook.schemas.channels import DeliveryResult
 
 ADAPTIVE_CARD_SCHEMA = "http://adaptivecards.io/schemas/adaptive-card.json"
 ADAPTIVE_CARD_VERSION = "1.4"
+
+_ALLOWED_TEAMS_WEBHOOK_HOST_SUFFIXES: tuple[str, ...] = (
+    ".webhook.office.com",
+    ".office365.com",
+    ".logic.azure.com",
+    ".api.powerplatform.com",
+)
 
 _SEVERITY_COLOR_MAP: dict[str, str] = {
     "critical": "Attention",
@@ -204,18 +210,47 @@ def wrap_teams_webhook_payload(card: dict[str, Any]) -> dict[str, Any]:
 
 
 def _is_valid_webhook_url(url: str) -> bool:
-    """Validate that a Teams webhook URL uses HTTPS and does not target local/private hosts."""
-    parsed = urlparse(url)
+    """Validate that a Teams webhook URL is HTTPS on an allowlisted Microsoft host."""
+    try:
+        parsed = urlparse(url)
+        port = parsed.port
+    except ValueError:
+        return False
+
     if parsed.scheme != "https" or not parsed.hostname:
         return False
-    host = parsed.hostname.lower().rstrip(".")
-    if host in {"localhost", "localhost.localdomain"} or host.endswith((".local", ".internal")):
+    if parsed.username is not None or parsed.password is not None:
         return False
-    try:
-        ip = ipaddress.ip_address(host)
-    except ValueError:
-        return True
-    return not (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved)
+    if port is not None and port != 443:
+        return False
+
+    host = parsed.hostname.lower().rstrip(".")
+    return any(
+        host.endswith(suffix) and len(host) > len(suffix)
+        for suffix in _ALLOWED_TEAMS_WEBHOOK_HOST_SUFFIXES
+    )
+
+
+def _redact_webhook_target(
+    webhook_url: str | None,
+    target_label: str | None,
+    default: str,
+) -> str:
+    """Return a safe target identifier that never exposes raw webhook paths or query secrets."""
+    cleaned_label = (target_label or "").strip()
+    if cleaned_label:
+        parsed_label = urlparse(cleaned_label)
+        if parsed_label.scheme in {"http", "https"} and parsed_label.hostname:
+            return parsed_label.hostname.lower()
+        return cleaned_label
+
+    cleaned_url = (webhook_url or "").strip()
+    if cleaned_url:
+        parsed_url = urlparse(cleaned_url)
+        if parsed_url.hostname:
+            return parsed_url.hostname.lower()
+
+    return default
 
 
 class TeamsAdapter:
@@ -230,6 +265,7 @@ class TeamsAdapter:
         self._owns_client = http_client is None
         self._http = http_client or httpx.AsyncClient(
             timeout=httpx.Timeout(15.0, connect=10.0),
+            follow_redirects=False,
         )
 
     @property
@@ -296,19 +332,20 @@ class TeamsAdapter:
                 channel="teams",
                 mode="dry_run",
                 delivered=False,
-                target=target_label or webhook_url or "teams-unconfigured",
+                target=_redact_webhook_target(webhook_url, target_label, "teams-unconfigured"),
                 card_payload=card_payload,
                 detail="TEAMS_WEBHOOK_URL unset; dry-run Adaptive Card v1.4 preview generated.",
             )
 
-        candidate_url = (webhook_url or "").strip()
-        resolved_url = (
-            candidate_url
-            if candidate_url and _is_valid_webhook_url(candidate_url)
-            else configured_url
-        )
-        if not _is_valid_webhook_url(resolved_url):
-            raise ValueError("Invalid Teams webhook URL configured.")
+        if webhook_url is not None:
+            candidate_url = webhook_url.strip()
+            if not _is_valid_webhook_url(candidate_url):
+                raise ValueError("Invalid Teams webhook URL supplied.")
+            resolved_url = candidate_url
+        else:
+            if not _is_valid_webhook_url(configured_url):
+                raise ValueError("Invalid Teams webhook URL configured.")
+            resolved_url = configured_url
 
         envelope = wrap_teams_webhook_payload(card_payload)
         response = await self._http.post(
@@ -321,7 +358,7 @@ class TeamsAdapter:
             channel="teams",
             mode="live",
             delivered=True,
-            target=target_label or "teams-webhook",
+            target=_redact_webhook_target(resolved_url, target_label, "teams-webhook"),
             status_code=response.status_code,
             card_payload=card_payload,
             detail="Delivered Adaptive Card v1.4 to Microsoft Teams webhook.",

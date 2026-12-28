@@ -111,6 +111,22 @@ class FeedbackCreateRequest(BaseModel):
     agent_run_id: uuid.UUID | None = None
 
 
+class FeedbackConfirmationPreview(BaseModel):
+    """Read-only confirmation preview for a signed feedback token (Safe Links protected)."""
+
+    valid: bool = True
+    requires_confirmation: bool = True
+    rating: str
+    channel: str
+    twin_id: uuid.UUID | None = None
+    event_id: uuid.UUID | None = None
+    agent_run_id: uuid.UUID | None = None
+    recipient: str | None = None
+    already_recorded: bool = False
+    confirm_url: str = "/api/feedback/confirm"
+    message: str = "Confirm feedback submission via POST."
+
+
 class FeedbackResponse(BaseModel):
     """Persisted human calibration feedback record."""
 

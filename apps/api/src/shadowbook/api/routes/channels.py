@@ -4,17 +4,21 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import html
 import json
 import re
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC
 from typing import Any
+from urllib.parse import parse_qs
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from sqlalchemy import select
+from fastapi.responses import HTMLResponse, JSONResponse
+from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from shadowbook.api.auth import is_request_unlocked
 from shadowbook.channels.graph_mail import (
     ATTACHMENT_REJECTION_MESSAGE,
     check_inbound_mail_attachments,
@@ -29,6 +33,7 @@ from shadowbook.db.base import utcnow
 from shadowbook.db.models import AgentRun, Event, Feedback, Twin
 from shadowbook.db.session import get_db
 from shadowbook.schemas.channels import (
+    FeedbackConfirmationPreview,
     FeedbackCreateRequest,
     FeedbackResponse,
     GraphMailWebhookRequest,
@@ -40,13 +45,85 @@ from shadowbook.schemas.channels import (
 router = APIRouter(tags=["channels"])
 
 _URL_PATTERN = re.compile(r"https?://[^\s<>\"'\)\]]+", re.IGNORECASE)
+CANONICAL_FEEDBACK_RATINGS = frozenset({"useful", "critical_catch", "noise", "inaccurate"})
+
+
+def _prefers_json(request: Request) -> bool:
+    """Return True when the caller explicitly requests JSON over HTML."""
+    accept = request.headers.get("accept", "").lower()
+    if "application/json" not in accept:
+        return False
+    if "text/html" not in accept:
+        return True
+    return accept.find("application/json") < accept.find("text/html")
+
+
+def _render_feedback_confirm_html(
+    *,
+    token: str,
+    preview: FeedbackConfirmationPreview,
+) -> str:
+    """Render a zero-JS institutional confirmation page (protects against Safe Links GETs)."""
+    escaped_token = html.escape(token, quote=True)
+    escaped_rating = html.escape(preview.rating.replace("_", " ").title(), quote=True)
+    escaped_channel = html.escape(preview.channel.upper(), quote=True)
+    status_note = (
+        "<p style='color:#166534;font-size:13px;'>"
+        "This feedback has already been recorded. Submitting again is safe and idempotent."
+        "</p>"
+        if preview.already_recorded
+        else "<p style='color:#52525b;font-size:13px;'>"
+        "Click below to record your calibration feedback. "
+        "GET requests never mutate state to protect against email link scanners."
+        "</p>"
+    )
+    return (
+        "<!doctype html><html><head><meta charset='utf-8'/>"
+        "<title>Confirm Shadowbook Feedback</title></head>"
+        "<body style='font-family:Inter,system-ui,sans-serif;color:#18181b;"
+        "max-width:520px;margin:48px auto;padding:0 16px;'>"
+        "<div style='border:1px solid #d4d4d8;border-radius:8px;padding:24px;'>"
+        "<div style='font-size:11px;font-weight:600;color:#71717a;letter-spacing:0.06em;'>"
+        "SHADOWBOOK CALIBRATION FEEDBACK"
+        "</div>"
+        f"<h1 style='font-size:20px;margin:8px 0 12px 0;'>Confirm Rating: {escaped_rating}</h1>"
+        f"<p style='font-size:13px;color:#3f3f46;'>Channel: <strong>{escaped_channel}</strong></p>"
+        f"{status_note}"
+        "<form method='post' action='/api/feedback/confirm' style='margin-top:16px;'>"
+        f"<input type='hidden' name='token' value='{escaped_token}'/>"
+        "<button type='submit' style='background:#18181b;color:#ffffff;border:none;"
+        "border-radius:6px;padding:10px 18px;font-size:14px;font-weight:600;cursor:pointer;'>"
+        "Confirm Feedback"
+        "</button>"
+        "</form>"
+        "</div></body></html>"
+    )
+
+
+def _render_feedback_receipt_html(result: FeedbackResponse) -> str:
+    """Render a minimal institutional receipt after browser form confirmation."""
+    escaped_rating = html.escape(result.rating.replace("_", " ").title(), quote=True)
+    escaped_message = html.escape(result.message, quote=True)
+    return (
+        "<!doctype html><html><head><meta charset='utf-8'/>"
+        "<title>Shadowbook Feedback Recorded</title></head>"
+        "<body style='font-family:Inter,system-ui,sans-serif;color:#18181b;"
+        "max-width:520px;margin:48px auto;padding:0 16px;'>"
+        "<div style='border:1px solid #d4d4d8;border-radius:8px;padding:24px;'>"
+        "<div style='font-size:11px;font-weight:600;color:#71717a;letter-spacing:0.06em;'>"
+        "SHADOWBOOK CALIBRATION FEEDBACK"
+        "</div>"
+        f"<h1 style='font-size:20px;margin:8px 0 8px 0;'>{escaped_message}</h1>"
+        f"<p style='font-size:13px;color:#3f3f46;'>Rating: <strong>{escaped_rating}</strong></p>"
+        "</div></body></html>"
+    )
 
 
 async def require_webhook_secret(
     request: Request,
     settings: Settings = Depends(get_settings),
 ) -> None:
-    """Validate X-Webhook-Secret or X-Shadowbook-Signature when webhook_secret is configured."""
+    """Validate X-Webhook-Secret or HMAC-SHA256 X-Shadowbook-Signature when configured."""
     expected_secret = settings.webhook_secret.strip()
     if not expected_secret:
         if settings.is_production:
@@ -64,16 +141,15 @@ async def require_webhook_secret(
 
     signature_header = request.headers.get("x-shadowbook-signature")
     if signature_header:
-        raw_header = signature_header.strip()
-        if hmac.compare_digest(raw_header.encode("utf-8"), expected_bytes):
-            return
-
         raw_body = await request.body()
         expected_hmac = hmac.new(expected_bytes, raw_body, hashlib.sha256).hexdigest()
-        candidate_sig = raw_header
+        candidate_sig = signature_header.strip()
         if candidate_sig.lower().startswith("sha256="):
             candidate_sig = candidate_sig[7:].strip()
-        if hmac.compare_digest(candidate_sig.encode("utf-8"), expected_hmac.encode("utf-8")):
+        if hmac.compare_digest(
+            candidate_sig.lower().encode("utf-8"),
+            expected_hmac.encode("utf-8"),
+        ):
             return
 
     raise HTTPException(
@@ -210,16 +286,27 @@ async def _persist_token_feedback(
             detail=str(exc),
         ) from exc
 
-    fingerprint = feedback_token_fingerprint(token)
-    channel = (channel_override or verified.channel).strip().lower() or "email"
+    if channel_override is not None:
+        normalized_override = channel_override.strip().lower()
+        if normalized_override != verified.channel:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(
+                    f"Feedback token channel '{verified.channel}' does not match "
+                    f"requested channel '{normalized_override}'."
+                ),
+            )
 
-    existing = await db.scalar(
-        select(Feedback).where(
-            Feedback.actor_label == fingerprint,
-            Feedback.rating == verified.rating,
-            Feedback.channel == channel,
-        )
-    )
+    fingerprint = feedback_token_fingerprint(token)
+    channel = verified.channel
+
+    bind = db.get_bind()
+    if bind is not None and bind.dialect.name == "postgresql":
+        lock_digest = hashlib.sha256(fingerprint.encode("utf-8")).digest()
+        lock_key = int.from_bytes(lock_digest[:8], "big") & ((1 << 63) - 1)
+        await db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": lock_key})
+
+    existing = await db.scalar(select(Feedback).where(Feedback.actor_label == fingerprint))
     if existing is not None:
         return FeedbackResponse(
             id=existing.id,
@@ -337,8 +424,10 @@ async def ingest_graph_mail_webhook(
     }
 
     occurred_at = payload.received_at or utcnow()
-    if isinstance(occurred_at, datetime) and occurred_at.tzinfo is None:
+    if occurred_at.tzinfo is None:
         occurred_at = occurred_at.replace(tzinfo=UTC)
+    else:
+        occurred_at = occurred_at.astimezone(UTC)
 
     event = Event(
         twin_id=twin_id,
@@ -533,16 +622,125 @@ async def ingest_teams_webhook(
 
 @router.get(
     "/feedback",
-    response_model=FeedbackResponse,
-    operation_id="recordSignedFeedback",
+    response_model=FeedbackConfirmationPreview,
+    operation_id="previewSignedFeedback",
 )
-async def record_signed_feedback(
+async def preview_signed_feedback(
+    request: Request,
     token: str = Query(..., min_length=1, description="HMAC-SHA256 signed feedback token"),
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
-) -> FeedbackResponse:
-    """One-click signed link handler for Outlook email digests and Teams Adaptive Cards."""
-    return await _persist_token_feedback(db, settings, token=token)
+) -> HTMLResponse | JSONResponse:
+    """Read-only confirmation view for signed feedback links (Safe Links protected).
+
+    Validates the HMAC token without mutating database state; callers confirm via POST.
+    """
+    try:
+        verified = verify_feedback_token(settings, token)
+    except InvalidFeedbackTokenError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
+    fingerprint = feedback_token_fingerprint(token)
+    existing_id = await db.scalar(select(Feedback.id).where(Feedback.actor_label == fingerprint))
+    already_recorded = existing_id is not None
+
+    preview = FeedbackConfirmationPreview(
+        valid=True,
+        requires_confirmation=True,
+        rating=verified.rating,
+        channel=verified.channel,
+        twin_id=verified.twin_id,
+        event_id=verified.event_id,
+        agent_run_id=verified.agent_run_id,
+        recipient=verified.recipient,
+        already_recorded=already_recorded,
+        confirm_url="/api/feedback/confirm",
+        message=(
+            "Feedback already recorded."
+            if already_recorded
+            else "Confirm your calibration feedback submission via POST."
+        ),
+    )
+    if _prefers_json(request):
+        return JSONResponse(
+            content=preview.model_dump(mode="json"),
+            headers={"Cache-Control": "no-store"},
+        )
+    return HTMLResponse(
+        content=_render_feedback_confirm_html(token=token, preview=preview),
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.post(
+    "/feedback/confirm",
+    response_model=FeedbackResponse,
+    operation_id="confirmSignedFeedback",
+)
+async def confirm_signed_feedback(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> HTMLResponse | JSONResponse:
+    """Confirm and persist a signed feedback token via HTML form POST or JSON POST."""
+    raw_body = await request.body()
+    content_type = request.headers.get("content-type", "").lower()
+
+    token: str | None = None
+    comment: str | None = None
+
+    if "application/json" in content_type:
+        try:
+            parsed_json = json.loads(raw_body.decode("utf-8")) if raw_body else {}
+        except (ValueError, UnicodeDecodeError) as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid JSON payload.",
+            ) from exc
+        if isinstance(parsed_json, dict):
+            raw_token = parsed_json.get("token")
+            raw_comment = parsed_json.get("comment")
+            if isinstance(raw_token, str):
+                token = raw_token
+            if isinstance(raw_comment, str):
+                comment = raw_comment
+    else:
+        try:
+            form_fields = parse_qs(raw_body.decode("utf-8"), keep_blank_values=False)
+        except UnicodeDecodeError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid form encoding.",
+            ) from exc
+        token_values = form_fields.get("token")
+        comment_values = form_fields.get("comment")
+        token = token_values[0] if token_values else None
+        comment = comment_values[0] if comment_values else None
+
+    if not token or not token.strip():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="A signed feedback token is required.",
+        )
+
+    result = await _persist_token_feedback(
+        db,
+        settings,
+        token=token,
+        comment=comment,
+    )
+    if _prefers_json(request):
+        return JSONResponse(
+            content=result.model_dump(mode="json"),
+            headers={"Cache-Control": "no-store"},
+        )
+    return HTMLResponse(
+        content=_render_feedback_receipt_html(result),
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @router.post(
@@ -552,26 +750,47 @@ async def record_signed_feedback(
 )
 async def create_feedback(
     payload: FeedbackCreateRequest,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> FeedbackResponse:
-    """Persist calibration feedback via either a signed token or direct web UI submission."""
+    """Persist calibration feedback via either a signed token or authenticated web UI submission."""
     if payload.token is not None:
+        channel_override = payload.channel if "channel" in payload.model_fields_set else None
         return await _persist_token_feedback(
             db,
             settings,
             token=payload.token,
             comment=payload.comment,
+            channel_override=channel_override,
+        )
+
+    if not is_request_unlocked(request, settings):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=(
+                "Direct feedback submission requires valid Shadowbook access cookie. "
+                "Unlock via /api/auth/unlock."
+            ),
         )
 
     clean_rating = (payload.rating or "").strip().lower()
-    if not clean_rating:
+    if clean_rating not in CANONICAL_FEEDBACK_RATINGS:
+        allowed = ", ".join(sorted(CANONICAL_FEEDBACK_RATINGS))
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Either a signed token or a non-empty rating is required.",
+            detail=f"Rating must be one of: {allowed}.",
         )
 
-    clean_channel = payload.channel.strip().lower() or "web"
+    clean_actor = (
+        payload.actor_label.strip() if payload.actor_label and payload.actor_label.strip() else None
+    )
+    if clean_actor is not None and clean_actor.lower().startswith("token:"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="actor_label cannot start with reserved prefix 'token:'.",
+        )
+
     await _validate_strict_feedback_refs(
         db,
         twin_id=payload.twin_id,
@@ -585,12 +804,8 @@ async def create_feedback(
         agent_run_id=payload.agent_run_id,
         rating=clean_rating,
         comment=payload.comment.strip() if payload.comment and payload.comment.strip() else None,
-        channel=clean_channel,
-        actor_label=(
-            payload.actor_label.strip()
-            if payload.actor_label and payload.actor_label.strip()
-            else None
-        ),
+        channel="web",
+        actor_label=clean_actor,
     )
     db.add(fb)
     await db.commit()

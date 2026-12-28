@@ -33,6 +33,14 @@ from shadowbook.schemas.channels import (
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 
+CANONICAL_SIGNAL_TRACKS: tuple[str, ...] = (
+    "permits",
+    "zoning",
+    "sec_filings",
+    "hiring_velocity",
+    "cmbs_distress",
+)
+
 
 def _ensure_utc(dt: datetime) -> datetime:
     if dt.tzinfo is None:
@@ -199,7 +207,7 @@ async def run_daily_digest_job(
                 breached_hypotheses_count=len(breached_rows),
                 recent_alerts_count=len(recent_events),
             )
-        except httpx.HTTPError as exc:
+        except (httpx.HTTPError, ValueError, RuntimeError) as exc:
             status_code = (
                 exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
             )
@@ -235,7 +243,7 @@ async def run_daily_digest_job(
 
     async with TeamsAdapter(settings) as teams_adapter:
         teams_targets: list[tuple[str | None, str]] = (
-            [(sub.target, sub.target) for sub in teams_subs]
+            [(sub.target, f"teams-subscription:{sub.id}") for sub in teams_subs]
             if teams_subs
             else [(None, "teams-default")]
         )
@@ -253,7 +261,7 @@ async def run_daily_digest_job(
                     webhook_url=webhook_override,
                     target_label=target_label,
                 )
-            except httpx.HTTPError as exc:
+            except (httpx.HTTPError, ValueError, RuntimeError) as exc:
                 status_code = (
                     exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
                 )
@@ -314,13 +322,19 @@ async def run_radar_refresh_job(
         )
     ).all()
 
+    by_signal: dict[str, tuple[int, int, datetime | None]] = {
+        str(signal_type): (int(snap_count or 0), int(market_count or 0), latest_ts)
+        for signal_type, snap_count, market_count, latest_ts in rows
+    }
+    extra_signals = sorted(sig for sig in by_signal if sig not in CANONICAL_SIGNAL_TRACKS)
+    ordered_signals = [*CANONICAL_SIGNAL_TRACKS, *extra_signals]
+
     freshness: list[SignalFreshnessSummary] = []
     stale_signals: list[str] = []
     total_snapshots = 0
 
-    for signal_type, snap_count, market_count, latest_ts in rows:
-        count_int = int(snap_count or 0)
-        markets_int = int(market_count or 0)
+    for signal_type in ordered_signals:
+        count_int, markets_int, latest_ts = by_signal.get(signal_type, (0, 0, None))
         total_snapshots += count_int
 
         latest_utc: datetime | None = None
@@ -331,11 +345,11 @@ async def run_radar_refresh_job(
 
         is_stale = age_hours is None or age_hours > float(stale_after_hours)
         if is_stale:
-            stale_signals.append(str(signal_type))
+            stale_signals.append(signal_type)
 
         freshness.append(
             SignalFreshnessSummary(
-                signal_type=str(signal_type),
+                signal_type=signal_type,
                 snapshot_count=count_int,
                 markets_covered=markets_int,
                 latest_captured_at=latest_utc,

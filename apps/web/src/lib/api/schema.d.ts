@@ -112,16 +112,38 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Record Signed Feedback
-         * @description One-click signed link handler for Outlook email digests and Teams Adaptive Cards.
+         * Preview Signed Feedback
+         * @description Read-only confirmation view for signed feedback links (Safe Links protected).
+         *
+         *     Validates the HMAC token without mutating database state; callers confirm via POST.
          */
-        get: operations["recordSignedFeedback"];
+        get: operations["previewSignedFeedback"];
         put?: never;
         /**
          * Create Feedback
-         * @description Persist calibration feedback via either a signed token or direct web UI submission.
+         * @description Persist calibration feedback via either a signed token or authenticated web UI submission.
          */
         post: operations["createFeedback"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/feedback/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm Signed Feedback
+         * @description Confirm and persist a signed feedback token via HTML form POST or JSON POST.
+         */
+        post: operations["confirmSignedFeedback"];
         delete?: never;
         options?: never;
         head?: never;
@@ -764,6 +786,49 @@ export interface components {
             triage_status: string;
             /** Twin Id */
             twin_id?: string | null;
+        };
+        /**
+         * FeedbackConfirmationPreview
+         * @description Read-only confirmation preview for a signed feedback token (Safe Links protected).
+         */
+        FeedbackConfirmationPreview: {
+            /** Agent Run Id */
+            agent_run_id?: string | null;
+            /**
+             * Already Recorded
+             * @default false
+             */
+            already_recorded: boolean;
+            /** Channel */
+            channel: string;
+            /**
+             * Confirm Url
+             * @default /api/feedback/confirm
+             */
+            confirm_url: string;
+            /** Event Id */
+            event_id?: string | null;
+            /**
+             * Message
+             * @default Confirm feedback submission via POST.
+             */
+            message: string;
+            /** Rating */
+            rating: string;
+            /** Recipient */
+            recipient?: string | null;
+            /**
+             * Requires Confirmation
+             * @default true
+             */
+            requires_confirmation: boolean;
+            /** Twin Id */
+            twin_id?: string | null;
+            /**
+             * Valid
+             * @default true
+             */
+            valid: boolean;
         };
         /**
          * FeedbackCreateRequest
@@ -2140,7 +2205,7 @@ export interface operations {
             };
         };
     };
-    recordSignedFeedback: {
+    previewSignedFeedback: {
         parameters: {
             query: {
                 /** @description HMAC-SHA256 signed feedback token */
@@ -2158,7 +2223,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["FeedbackResponse"];
+                    "application/json": components["schemas"]["FeedbackConfirmationPreview"];
                 };
             };
             /** @description Validation Error */
@@ -2201,6 +2266,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirmSignedFeedback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedbackResponse"];
                 };
             };
         };

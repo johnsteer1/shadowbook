@@ -723,6 +723,97 @@
         "title": "EventSummary",
         "type": "object"
       },
+      "FeedbackConfirmationPreview": {
+        "description": "Read-only confirmation preview for a signed feedback token (Safe Links protected).",
+        "properties": {
+          "agent_run_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Run Id"
+          },
+          "already_recorded": {
+            "default": false,
+            "title": "Already Recorded",
+            "type": "boolean"
+          },
+          "channel": {
+            "title": "Channel",
+            "type": "string"
+          },
+          "confirm_url": {
+            "default": "/api/feedback/confirm",
+            "title": "Confirm Url",
+            "type": "string"
+          },
+          "event_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Id"
+          },
+          "message": {
+            "default": "Confirm feedback submission via POST.",
+            "title": "Message",
+            "type": "string"
+          },
+          "rating": {
+            "title": "Rating",
+            "type": "string"
+          },
+          "recipient": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recipient"
+          },
+          "requires_confirmation": {
+            "default": true,
+            "title": "Requires Confirmation",
+            "type": "boolean"
+          },
+          "twin_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Twin Id"
+          },
+          "valid": {
+            "default": true,
+            "title": "Valid",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "rating",
+          "channel"
+        ],
+        "title": "FeedbackConfirmationPreview",
+        "type": "object"
+      },
       "FeedbackCreateRequest": {
         "description": "Request body for submitting calibration feedback via signed token or web UI.",
         "properties": {
@@ -3852,8 +3943,8 @@
     },
     "/api/feedback": {
       "get": {
-        "description": "One-click signed link handler for Outlook email digests and Teams Adaptive Cards.",
-        "operationId": "recordSignedFeedback",
+        "description": "Read-only confirmation view for signed feedback links (Safe Links protected).\n\nValidates the HMAC token without mutating database state; callers confirm via POST.",
+        "operationId": "previewSignedFeedback",
         "parameters": [
           {
             "description": "HMAC-SHA256 signed feedback token",
@@ -3873,7 +3964,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/FeedbackResponse"
+                  "$ref": "#/components/schemas/FeedbackConfirmationPreview"
                 }
               }
             },
@@ -3890,13 +3981,13 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Record Signed Feedback",
+        "summary": "Preview Signed Feedback",
         "tags": [
           "channels"
         ]
       },
       "post": {
-        "description": "Persist calibration feedback via either a signed token or direct web UI submission.",
+        "description": "Persist calibration feedback via either a signed token or authenticated web UI submission.",
         "operationId": "createFeedback",
         "requestBody": {
           "content": {
@@ -3931,6 +4022,28 @@
           }
         },
         "summary": "Create Feedback",
+        "tags": [
+          "channels"
+        ]
+      }
+    },
+    "/api/feedback/confirm": {
+      "post": {
+        "description": "Confirm and persist a signed feedback token via HTML form POST or JSON POST.",
+        "operationId": "confirmSignedFeedback",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedbackResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Confirm Signed Feedback",
         "tags": [
           "channels"
         ]

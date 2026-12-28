@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import re
 from collections.abc import Mapping, Sequence
 from types import TracebackType
 from typing import Any
@@ -21,48 +22,98 @@ ATTACHMENT_REJECTION_MESSAGE = (
 GRAPH_TOKEN_BASE_URL = "https://login.microsoftonline.com"
 GRAPH_API_BASE_URL = "https://graph.microsoft.com/v1.0"
 
+_MAX_ATTACHMENT_SCAN_DEPTH = 12
+_BINARY_ATTACHMENT_KEYS = frozenset({"files", "contentbytes", "mimecontent", "rawmime"})
+_BODY_CONTENT_KEYS = frozenset({"bodytext", "bodyhtml", "bodypreview", "body", "content"})
+_INLINE_ATTACHMENT_PATTERN = re.compile(
+    r"data:[^;\s]+;base64,|content-disposition\s*:\s*attachment",
+    re.IGNORECASE,
+)
 
-def _mapping_has_attachments(data: Mapping[str, Any]) -> bool:
-    """Inspect a single mapping layer for any attachment flag or non-empty attachment list."""
-    if bool(data.get("hasAttachments")) or bool(data.get("has_attachments")):
+
+def _value_indicates_attachment(value: Any) -> bool:
+    """Return True when a value on an attachment-related key indicates presence/count > 0."""
+    if value is None:
+        return False
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value > 0
+    if isinstance(value, (bytes, bytearray)):
+        return len(value) > 0
+    if isinstance(value, str):
+        cleaned = value.strip()
+        if not cleaned:
+            return False
+        if cleaned.lower() in {"false", "no", "none", "null", "[]", "{}"}:
+            return False
+        try:
+            return float(cleaned) > 0
+        except ValueError:
+            return True
+    if isinstance(value, (Mapping, Sequence, set, frozenset)):
+        return len(value) > 0
+    return bool(value)
+
+
+def _scan_for_attachments(
+    node: Any,
+    *,
+    depth: int = 0,
+    max_depth: int = _MAX_ATTACHMENT_SCAN_DEPTH,
+) -> bool:
+    """Depth-bounded recursive inspection over nested mappings and sequences for attachments."""
+    if depth > max_depth:
+        # Fail closed on excessively nested payloads so obfuscation cannot bypass the guard.
         return True
 
-    attachments = data.get("attachments")
-    if isinstance(attachments, (list, tuple, set, dict)):
-        if len(attachments) > 0:
-            return True
-    elif attachments:
-        return True
+    if isinstance(node, Mapping):
+        for raw_key, value in node.items():
+            key_lower = str(raw_key).strip().lower()
+            key_compact = key_lower.replace("_", "").replace("-", "")
 
-    for count_key in ("attachmentCount", "attachment_count"):
-        raw_count = data.get(count_key)
-        if (
-            isinstance(raw_count, (int, float))
-            and not isinstance(raw_count, bool)
-            and raw_count > 0
-        ):
-            return True
+            if (
+                "attachment" in key_lower or key_compact in _BINARY_ATTACHMENT_KEYS
+            ) and _value_indicates_attachment(value):
+                return True
 
-    for nested_key in ("message", "resourceData", "payload"):
-        nested = data.get(nested_key)
-        if isinstance(nested, Mapping) and _mapping_has_attachments(nested):
-            return True
+            if (
+                key_compact in _BODY_CONTENT_KEYS
+                and isinstance(value, str)
+                and _INLINE_ATTACHMENT_PATTERN.search(value)
+            ):
+                return True
+
+            if _scan_for_attachments(value, depth=depth + 1, max_depth=max_depth):
+                return True
+        return False
+
+    if isinstance(node, (set, frozenset)) or (
+        isinstance(node, Sequence) and not isinstance(node, (str, bytes, bytearray))
+    ):
+        return any(
+            _scan_for_attachments(item, depth=depth + 1, max_depth=max_depth) for item in node
+        )
 
     return False
 
 
-def check_inbound_mail_attachments(payload: Mapping[str, Any] | BaseModel) -> bool:
+def check_inbound_mail_attachments(
+    payload: Mapping[str, Any] | Sequence[Any] | BaseModel,
+) -> bool:
     """Return True if an inbound email payload contains or indicates any attachments.
 
     Enforces Shadowbook's 100% public-data policy without ever accepting binary file uploads.
     """
     if isinstance(payload, BaseModel):
         # Check both Python field names and aliased Graph camelCase keys.
-        return _mapping_has_attachments(payload.model_dump()) or _mapping_has_attachments(
+        return _scan_for_attachments(payload.model_dump()) or _scan_for_attachments(
             payload.model_dump(by_alias=True)
         )
-    if isinstance(payload, Mapping):
-        return _mapping_has_attachments(payload)
+    if isinstance(payload, Mapping) or (
+        isinstance(payload, Sequence) and not isinstance(payload, (str, bytes, bytearray))
+    ):
+        return _scan_for_attachments(payload)
     return False
 
 
@@ -74,6 +125,7 @@ def render_digest_email(
     active_twins_count: int,
     breached_hypotheses_count: int,
     recent_alerts_count: int,
+    recipient: str | None = None,
 ) -> tuple[str, str]:
     """Render an institutional HTML and plain-text daily digest with signed feedback links."""
     base_url = settings.public_web_url.rstrip("/")
@@ -94,6 +146,7 @@ def render_digest_email(
             twin_id=item.twin_id,
             event_id=item.event_id,
             channel="email",
+            recipient=recipient,
         )
         critical_url = build_feedback_url(
             settings,
@@ -101,6 +154,7 @@ def render_digest_email(
             twin_id=item.twin_id,
             event_id=item.event_id,
             channel="email",
+            recipient=recipient,
         )
         noise_url = build_feedback_url(
             settings,
@@ -108,6 +162,7 @@ def render_digest_email(
             twin_id=item.twin_id,
             event_id=item.event_id,
             channel="email",
+            recipient=recipient,
         )
 
         facts_html = ""
@@ -329,18 +384,99 @@ class GraphMailAdapter:
         breached_hypotheses_count: int,
         recent_alerts_count: int,
     ) -> DeliveryResult:
-        """Render and send (or dry-run) the institutional daily deal intelligence digest."""
-        html_body, text_body = render_digest_email(
-            self._settings,
+        """Render and send (or dry-run) the institutional daily deal intelligence digest.
+
+        Mints per-recipient feedback tokens so distinct recipients never collide on
+        token deduplication.
+        """
+        recipients = [addr.strip() for addr in to_recipients if addr and addr.strip()]
+        if len(recipients) <= 1:
+            single_recipient = recipients[0] if recipients else None
+            html_body, text_body = render_digest_email(
+                self._settings,
+                subject=subject,
+                items=items,
+                active_twins_count=active_twins_count,
+                breached_hypotheses_count=breached_hypotheses_count,
+                recent_alerts_count=recent_alerts_count,
+                recipient=single_recipient,
+            )
+            return await self.send_mail(
+                to_recipients=recipients,
+                subject=subject,
+                html_body=html_body,
+                text_body=text_body,
+            )
+
+        rendered: list[tuple[str, str, str]] = [
+            (
+                addr,
+                *render_digest_email(
+                    self._settings,
+                    subject=subject,
+                    items=items,
+                    active_twins_count=active_twins_count,
+                    breached_hypotheses_count=breached_hypotheses_count,
+                    recent_alerts_count=recent_alerts_count,
+                    recipient=addr,
+                ),
+            )
+            for addr in recipients
+        ]
+        target_label = ", ".join(recipients)
+        first_html, first_text = rendered[0][1], rendered[0][2]
+
+        if not self.is_configured:
+            return DeliveryResult(
+                channel="email",
+                mode="dry_run",
+                delivered=False,
+                target=target_label,
+                subject=subject,
+                html_preview=first_html,
+                text_preview=first_text,
+                detail=(
+                    "Azure Graph mail credentials unset; dry-run digest preview generated "
+                    f"for {len(recipients)} recipients."
+                ),
+            )
+
+        access_token = await self._acquire_access_token()
+        mailbox = quote(self._settings.graph_mailbox_address.strip(), safe="")
+        send_url = f"{GRAPH_API_BASE_URL}/users/{mailbox}/sendMail"
+        last_status_code: int | None = None
+
+        for addr, html_body, _text_body in rendered:
+            payload = {
+                "message": {
+                    "subject": subject,
+                    "body": {"contentType": "HTML", "content": html_body},
+                    "toRecipients": [{"emailAddress": {"address": addr}}],
+                },
+                "saveToSentItems": True,
+            }
+            response = await self._http.post(
+                send_url,
+                headers={
+                    "Authorization": f"Bearer {access_token}",
+                    "Content-Type": "application/json",
+                },
+                json=payload,
+            )
+            response.raise_for_status()
+            last_status_code = response.status_code
+
+        return DeliveryResult(
+            channel="email",
+            mode="live",
+            delivered=True,
+            target=target_label,
+            status_code=last_status_code,
             subject=subject,
-            items=items,
-            active_twins_count=active_twins_count,
-            breached_hypotheses_count=breached_hypotheses_count,
-            recent_alerts_count=recent_alerts_count,
-        )
-        return await self.send_mail(
-            to_recipients=to_recipients,
-            subject=subject,
-            html_body=html_body,
-            text_body=text_body,
+            html_preview=first_html,
+            text_preview=first_text,
+            detail=(
+                "Delivered personalized digest via Microsoft Graph sendMail "
+                f"to {len(recipients)} recipients."
+            ),
         )

@@ -19,6 +19,7 @@ TOKEN_VERSION = "v1"
 DEFAULT_FEEDBACK_TTL_SECONDS = 60 * 60 * 24 * 14  # 14 days
 MAX_RATING_LENGTH = 32
 MAX_CHANNEL_LENGTH = 32
+MAX_RECIPIENT_LENGTH = 256
 
 
 class InvalidFeedbackTokenError(ValueError):
@@ -33,6 +34,7 @@ class FeedbackTokenPayload(BaseModel):
     twin_id: uuid.UUID | None = None
     event_id: uuid.UUID | None = None
     agent_run_id: uuid.UUID | None = None
+    recipient: str | None = None
     issued_at: datetime
     expires_at: datetime
 
@@ -83,6 +85,7 @@ def sign_feedback_token(
     event_id: uuid.UUID | str | None = None,
     agent_run_id: uuid.UUID | str | None = None,
     channel: str = "email",
+    recipient: str | None = None,
     expires_in_seconds: int = DEFAULT_FEEDBACK_TTL_SECONDS,
     now: datetime | None = None,
 ) -> str:
@@ -94,6 +97,14 @@ def sign_feedback_token(
     clean_channel = channel.strip().lower()
     if not clean_channel or len(clean_channel) > MAX_CHANNEL_LENGTH:
         raise ValueError(f"channel must be between 1 and {MAX_CHANNEL_LENGTH} characters.")
+
+    clean_recipient: str | None = None
+    if recipient is not None:
+        stripped_recipient = recipient.strip().lower()
+        if stripped_recipient:
+            if len(stripped_recipient) > MAX_RECIPIENT_LENGTH:
+                raise ValueError(f"recipient must be at most {MAX_RECIPIENT_LENGTH} characters.")
+            clean_recipient = stripped_recipient
 
     norm_twin_id = _coerce_optional_uuid(twin_id, "twin_id")
     norm_event_id = _coerce_optional_uuid(event_id, "event_id")
@@ -117,6 +128,8 @@ def sign_feedback_token(
         payload["eid"] = str(norm_event_id)
     if norm_agent_run_id is not None:
         payload["aid"] = str(norm_agent_run_id)
+    if clean_recipient is not None:
+        payload["rcpt"] = clean_recipient
 
     raw_json = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     payload_b64 = _b64url_encode(raw_json)
@@ -190,12 +203,24 @@ def verify_feedback_token(
     ):
         raise InvalidFeedbackTokenError("Invalid channel in feedback token.")
 
+    raw_recipient = decoded_payload.get("rcpt")
+    norm_recipient: str | None = None
+    if raw_recipient is not None:
+        if (
+            not isinstance(raw_recipient, str)
+            or not raw_recipient.strip()
+            or len(raw_recipient.strip()) > MAX_RECIPIENT_LENGTH
+        ):
+            raise InvalidFeedbackTokenError("Invalid recipient in feedback token.")
+        norm_recipient = raw_recipient.strip().lower()
+
     return FeedbackTokenPayload(
         rating=raw_rating.strip().lower(),
         channel=raw_channel.strip().lower(),
         twin_id=_coerce_optional_uuid(decoded_payload.get("tid"), "twin_id"),
         event_id=_coerce_optional_uuid(decoded_payload.get("eid"), "event_id"),
         agent_run_id=_coerce_optional_uuid(decoded_payload.get("aid"), "agent_run_id"),
+        recipient=norm_recipient,
         issued_at=datetime.fromtimestamp(iat, tz=UTC),
         expires_at=datetime.fromtimestamp(exp, tz=UTC),
     )
@@ -215,6 +240,7 @@ def build_feedback_url(
     event_id: uuid.UUID | str | None = None,
     agent_run_id: uuid.UUID | str | None = None,
     channel: str = "email",
+    recipient: str | None = None,
     expires_in_seconds: int = DEFAULT_FEEDBACK_TTL_SECONDS,
 ) -> str:
     """Build a signed one-click feedback URL anchored to `settings.public_web_url`."""
@@ -225,6 +251,7 @@ def build_feedback_url(
         event_id=event_id,
         agent_run_id=agent_run_id,
         channel=channel,
+        recipient=recipient,
         expires_in_seconds=expires_in_seconds,
     )
     base = settings.public_web_url.rstrip("/")
