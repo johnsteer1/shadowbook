@@ -1,0 +1,694 @@
+"use client";
+
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { type ApiSchemas, apiClient } from "@/lib/api/client";
+import { cn } from "@/lib/utils";
+import {
+  AlertTriangle,
+  ArrowDownRight,
+  ArrowUpRight,
+  Building2,
+  ExternalLink,
+  Filter,
+  Minus,
+  Radar,
+  RefreshCw,
+} from "lucide-react";
+import { useMemo, useRef, useState } from "react";
+import {
+  CartesianGrid,
+  Legend,
+  Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+
+type RadarResponse = ApiSchemas["RadarResponse"];
+type SignalType = ApiSchemas["RadarSignalSummary"]["signal_type"];
+
+const DAY_OPTIONS = [30, 90, 180, 365] as const;
+
+const SIGNAL_COLORS: Record<SignalType, string> = {
+  permits: "#18181b",
+  zoning: "#52525b",
+  sec_filings: "#0f766e",
+  hiring_velocity: "#2563eb",
+  cmbs_distress: "#dc2626",
+};
+
+const SIGNAL_SHORT_LABELS: Record<SignalType, string> = {
+  permits: "Permits",
+  zoning: "Zoning",
+  sec_filings: "SEC Filings",
+  hiring_velocity: "Hiring Velocity",
+  cmbs_distress: "CMBS Distress",
+};
+
+function formatDelta(delta: number | null | undefined): string {
+  if (delta === null || delta === undefined) return "—";
+  const sign = delta > 0 ? "+" : "";
+  return `${sign}${delta.toFixed(1)}%`;
+}
+
+function formatNumber(value: number | null | undefined): string {
+  if (value === null || value === undefined) return "—";
+  return new Intl.NumberFormat("en-US", {
+    maximumFractionDigits: 2,
+  }).format(value);
+}
+
+function formatDateLabel(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return iso;
+  return parsed.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+}
+
+function isSafeHttpUrl(url: string | null | undefined): url is string {
+  if (!url) return false;
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+function getDeltaVariant(
+  signalType: string,
+  delta: number | null | undefined,
+): "success" | "destructive" | "secondary" {
+  if (delta === null || delta === undefined || delta === 0) return "secondary";
+  // Rising CMBS distress is adverse; rising activity on other tracks is highlighted as expansion
+  if (signalType === "cmbs_distress") {
+    return delta > 0 ? "destructive" : "success";
+  }
+  return delta > 0 ? "success" : "destructive";
+}
+
+interface RadarDashboardProps {
+  initialData: RadarResponse;
+}
+
+export function RadarDashboard({ initialData }: RadarDashboardProps) {
+  const [data, setData] = useState<RadarResponse>(initialData);
+  const [selectedSignal, setSelectedSignal] = useState<SignalType | null>(
+    initialData.signal_type_filter ?? null,
+  );
+  const [selectedMarket, setSelectedMarket] = useState<string>(initialData.market_filter ?? "");
+  const [days, setDays] = useState<number>(initialData.days);
+  const [chartMode, setChartMode] = useState<"delta_pct" | "metric_value">("delta_pct");
+  const [loading, setLoading] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const requestSeq = useRef(0);
+  const committedDataRef = useRef<RadarResponse>(initialData);
+
+  function rollbackControlsToCommitted() {
+    const committed = committedDataRef.current;
+    const committedSignalFilter = committed.signal_type_filter ?? null;
+    setSelectedSignal(committedSignalFilter);
+    setSelectedMarket(committed.market_filter ?? "");
+    setDays(committed.days);
+    if (committedSignalFilter === null) {
+      setChartMode("delta_pct");
+    }
+  }
+
+  async function fetchRadar(next: {
+    signalType: SignalType | null;
+    market: string;
+    lookbackDays: number;
+  }) {
+    const seq = ++requestSeq.current;
+    setLoading(true);
+    setErrorMessage(null);
+    try {
+      const { data: payload, error } = await apiClient.GET("/api/radar", {
+        params: {
+          query: {
+            signal_type: next.signalType ?? undefined,
+            market: next.market || undefined,
+            days: next.lookbackDays,
+          },
+        },
+      });
+      if (seq !== requestSeq.current) return;
+      if (error || !payload) {
+        rollbackControlsToCommitted();
+        setErrorMessage("Shadowbook API returned an error while refreshing radar signals.");
+        return;
+      }
+      committedDataRef.current = payload;
+      setData(payload);
+      const nextSignalFilter = payload.signal_type_filter ?? null;
+      setSelectedSignal(nextSignalFilter);
+      setSelectedMarket(payload.market_filter ?? "");
+      setDays(payload.days);
+      if (nextSignalFilter === null) {
+        setChartMode("delta_pct");
+      }
+    } catch {
+      if (seq !== requestSeq.current) return;
+      rollbackControlsToCommitted();
+      setErrorMessage("Unable to reach the Shadowbook API. Showing last loaded radar state.");
+    } finally {
+      if (seq === requestSeq.current) {
+        setLoading(false);
+      }
+    }
+  }
+
+  function handleSelectSignal(signal: SignalType | null) {
+    const nextSignal = selectedSignal === signal ? null : signal;
+    setSelectedSignal(nextSignal);
+    if (nextSignal === null) {
+      setChartMode("delta_pct");
+    }
+    void fetchRadar({
+      signalType: nextSignal,
+      market: selectedMarket,
+      lookbackDays: days,
+    });
+  }
+
+  function handleMarketChange(market: string) {
+    setSelectedMarket(market);
+    void fetchRadar({
+      signalType: selectedSignal,
+      market,
+      lookbackDays: days,
+    });
+  }
+
+  function handleDaysChange(nextDays: number) {
+    setDays(nextDays);
+    void fetchRadar({
+      signalType: selectedSignal,
+      market: selectedMarket,
+      lookbackDays: nextDays,
+    });
+  }
+
+  const committedSignal: SignalType | null = data.signal_type_filter ?? null;
+  const committedMarket: string = data.market_filter ?? "";
+  const committedDays: number = data.days;
+  const effectiveChartMode = committedSignal === null ? "delta_pct" : chartMode;
+  const series = data.series ?? [];
+
+  const chartData = useMemo(() => {
+    if (committedSignal !== null && effectiveChartMode === "metric_value") {
+      return series.map((pt) => ({
+        date: pt.date,
+        [pt.signal_type]: pt.metric_value,
+        label: `${pt.metric_name} (${pt.market})`,
+      }));
+    }
+
+    const byDate = new Map<
+      string,
+      {
+        date: string;
+        aggregates: Map<SignalType, { sum: number; count: number }>;
+      }
+    >();
+    for (const pt of series) {
+      if (pt.delta_pct === null || pt.delta_pct === undefined) continue;
+      let entry = byDate.get(pt.date);
+      if (!entry) {
+        entry = { date: pt.date, aggregates: new Map() };
+        byDate.set(pt.date, entry);
+      }
+      const prev = entry.aggregates.get(pt.signal_type) ?? { sum: 0, count: 0 };
+      prev.sum += pt.delta_pct;
+      prev.count += 1;
+      entry.aggregates.set(pt.signal_type, prev);
+    }
+
+    return Array.from(byDate.values())
+      .map(({ date, aggregates }) => {
+        const row: Record<string, string | number> = { date };
+        for (const [sigType, { sum, count }] of aggregates.entries()) {
+          row[sigType] = Number((sum / count).toFixed(2));
+        }
+        return row;
+      })
+      .sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  }, [series, committedSignal, effectiveChartMode]);
+
+  const activeSignalKeys: SignalType[] = useMemo(() => {
+    if (committedSignal !== null) return [committedSignal];
+    const present = new Set(series.map((pt) => pt.signal_type));
+    const ordered: SignalType[] = [
+      "permits",
+      "zoning",
+      "sec_filings",
+      "hiring_velocity",
+      "cmbs_distress",
+    ];
+    return ordered.filter((key) => present.has(key));
+  }, [series, committedSignal]);
+
+  const signals = data.signals ?? [];
+  const snapshots = data.recent_snapshots ?? [];
+  const entities = data.public_entities ?? [];
+  const availableMarkets = data.available_markets ?? [];
+
+  return (
+    <div className="space-y-6">
+      {/* Controls Bar */}
+      <div className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+            <Filter className="h-3.5 w-3.5" />
+            Filters
+          </span>
+
+          <select
+            aria-label="Filter by market"
+            value={selectedMarket}
+            onChange={(e) => handleMarketChange(e.target.value)}
+            disabled={loading}
+            className="h-8 rounded-md border border-input bg-background px-2.5 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+          >
+            <option value="">All Markets</option>
+            {availableMarkets.map((mkt) => (
+              <option key={mkt} value={mkt}>
+                {mkt}
+              </option>
+            ))}
+          </select>
+
+          <div className="inline-flex rounded-md border border-border bg-muted/40 p-0.5">
+            {DAY_OPTIONS.map((windowDays) => (
+              <button
+                key={windowDays}
+                type="button"
+                disabled={loading}
+                onClick={() => handleDaysChange(windowDays)}
+                className={cn(
+                  "rounded px-2.5 py-1 text-xs font-medium transition-colors tabular-nums",
+                  days === windowDays
+                    ? "bg-background text-foreground shadow-xs"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {windowDays}d
+              </button>
+            ))}
+          </div>
+
+          {selectedSignal !== null ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={loading}
+              onClick={() => handleSelectSignal(null)}
+            >
+              Clear track: {SIGNAL_SHORT_LABELS[selectedSignal]}
+            </Button>
+          ) : null}
+        </div>
+
+        <div className="flex items-center gap-3">
+          <span className="text-xs text-muted-foreground tabular-nums">
+            {data.total_snapshots ?? 0} snapshots in {committedDays}d window
+            {committedMarket ? ` · ${committedMarket}` : ""}
+          </span>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={loading}
+            onClick={() =>
+              void fetchRadar({
+                signalType: selectedSignal,
+                market: selectedMarket,
+                lookbackDays: days,
+              })
+            }
+          >
+            <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} />
+            {loading ? "Refreshing..." : "Refresh"}
+          </Button>
+        </div>
+      </div>
+
+      {errorMessage ? (
+        <div
+          role="alert"
+          className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50/70 px-4 py-3 text-sm text-amber-900"
+        >
+          <AlertTriangle className="h-4 w-4 shrink-0" />
+          <span>{errorMessage}</span>
+        </div>
+      ) : null}
+
+      {/* 5 Compounding Signal Summary Cards */}
+      <section aria-label="Compounding alt-data signal tracks">
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+          {signals.map((sig) => {
+            const isSelected = selectedSignal === sig.signal_type;
+            const deltaVariant = getDeltaVariant(sig.signal_type, sig.delta_pct);
+            return (
+              <Card
+                key={sig.signal_type}
+                className={cn(
+                  "flex flex-col justify-between transition-colors",
+                  isSelected ? "border-zinc-900 ring-1 ring-zinc-900" : "hover:border-zinc-400",
+                )}
+              >
+                <button
+                  type="button"
+                  onClick={() => handleSelectSignal(sig.signal_type)}
+                  disabled={loading}
+                  className="flex h-full w-full flex-col justify-between p-4 text-left"
+                >
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+                        <span
+                          className="h-2 w-2 rounded-full"
+                          style={{ backgroundColor: SIGNAL_COLORS[sig.signal_type] }}
+                        />
+                        {SIGNAL_SHORT_LABELS[sig.signal_type]}
+                      </span>
+                      <Badge variant={deltaVariant} className="gap-0.5 tabular-nums">
+                        {sig.delta_pct !== null && sig.delta_pct !== undefined ? (
+                          sig.delta_pct > 0 ? (
+                            <ArrowUpRight className="h-3 w-3" />
+                          ) : sig.delta_pct < 0 ? (
+                            <ArrowDownRight className="h-3 w-3" />
+                          ) : (
+                            <Minus className="h-3 w-3" />
+                          )
+                        ) : null}
+                        {formatDelta(sig.delta_pct)}
+                      </Badge>
+                    </div>
+
+                    <div>
+                      <p className="text-xl font-semibold tracking-tight tabular-nums">
+                        {formatNumber(sig.latest_value)}
+                        {sig.metric_unit ? (
+                          <span className="ml-1 text-xs font-normal text-muted-foreground">
+                            {sig.metric_unit}
+                          </span>
+                        ) : null}
+                      </p>
+                      <p className="mt-0.5 line-clamp-1 text-xs font-medium text-foreground">
+                        {sig.latest_metric_name ?? sig.label}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="mt-4 space-y-1 border-t border-border pt-2.5 text-[11px] text-muted-foreground tabular-nums">
+                    <div className="flex items-center justify-between">
+                      <span>Baseline: {formatNumber(sig.baseline_value)}</span>
+                      <span>{sig.snapshot_count} obs</span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="truncate">{sig.latest_market ?? "No market data"}</span>
+                      <span>{formatDateLabel(sig.latest_captured_at)}</span>
+                    </div>
+                  </div>
+                </button>
+                {isSafeHttpUrl(sig.latest_source_url) ? (
+                  <div className="border-t border-border px-4 py-2">
+                    <a
+                      href={sig.latest_source_url.trim()}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground hover:text-foreground hover:underline"
+                    >
+                      Latest public source
+                      <ExternalLink className="h-3 w-3" />
+                    </a>
+                  </div>
+                ) : null}
+              </Card>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Recharts Trend Visualization */}
+      <Card>
+        <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <CardTitle className="text-base">
+              {committedSignal
+                ? `${SIGNAL_SHORT_LABELS[committedSignal]} Velocity Trend`
+                : "Multi-Track Signal Velocity (% Delta vs Baseline)"}
+            </CardTitle>
+            <CardDescription>
+              {committedSignal
+                ? `Chronological observations for the selected public signal track (${committedDays}d${committedMarket ? ` · ${committedMarket}` : ""}).`
+                : `Normalized percentage change versus baseline across all active public alt-data tracks (${committedDays}d${committedMarket ? ` · ${committedMarket}` : ""}).`}
+            </CardDescription>
+          </div>
+          {committedSignal !== null ? (
+            <div className="inline-flex rounded-md border border-border bg-muted/40 p-0.5">
+              <button
+                type="button"
+                onClick={() => setChartMode("delta_pct")}
+                className={cn(
+                  "rounded px-2.5 py-1 text-xs font-medium",
+                  effectiveChartMode === "delta_pct"
+                    ? "bg-background text-foreground shadow-xs"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                % Delta
+              </button>
+              <button
+                type="button"
+                onClick={() => setChartMode("metric_value")}
+                className={cn(
+                  "rounded px-2.5 py-1 text-xs font-medium",
+                  effectiveChartMode === "metric_value"
+                    ? "bg-background text-foreground shadow-xs"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                Raw Value
+              </button>
+            </div>
+          ) : null}
+        </CardHeader>
+        <CardContent>
+          {chartData.length === 0 ? (
+            <div className="flex h-64 flex-col items-center justify-center rounded-md border border-dashed border-border bg-muted/20 p-6 text-center">
+              <Radar className="h-6 w-6 text-muted-foreground" />
+              {series.length > 0 ? (
+                <>
+                  <p className="mt-2 text-sm font-medium">Baseline Deltas Unavailable in Window</p>
+                  <p className="mt-1 max-w-md text-xs text-muted-foreground">
+                    Observations exist for the active filters, but none include baseline percentage
+                    deltas.{" "}
+                    {committedSignal !== null
+                      ? 'Switch the chart mode to "Raw Value" above to inspect raw observations.'
+                      : 'Select an individual signal track above and switch to "Raw Value" to inspect raw observations.'}
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p className="mt-2 text-sm font-medium">No Alt-Data Observations in Window</p>
+                  <p className="mt-1 max-w-md text-xs text-muted-foreground">
+                    No public alt-data snapshots matched the active filters. Expand the lookback
+                    window or clear filters once municipal, SEC, and CMBS feeds populate.
+                  </p>
+                </>
+              )}
+            </div>
+          ) : (
+            <div className="h-72 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <LineChart data={chartData} margin={{ top: 8, right: 16, left: 4, bottom: 8 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e4e4e7" />
+                  <XAxis dataKey="date" tick={{ fontSize: 11, fill: "#71717a" }} />
+                  <YAxis
+                    tick={{ fontSize: 11, fill: "#71717a" }}
+                    tickFormatter={(val: number) =>
+                      effectiveChartMode === "delta_pct" ? `${val}%` : String(val)
+                    }
+                  />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: "#ffffff",
+                      border: "1px solid #e4e4e7",
+                      borderRadius: "6px",
+                      fontSize: "12px",
+                    }}
+                  />
+                  <Legend wrapperStyle={{ fontSize: "12px" }} />
+                  {activeSignalKeys.map((sigKey) => (
+                    <Line
+                      key={sigKey}
+                      type="monotone"
+                      dataKey={sigKey}
+                      name={SIGNAL_SHORT_LABELS[sigKey]}
+                      stroke={SIGNAL_COLORS[sigKey]}
+                      strokeWidth={2}
+                      dot={{ r: 3 }}
+                      connectNulls
+                    />
+                  ))}
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Public Signal Evidence Ledger + Tracked Public Entities */}
+      <div className="grid gap-6 lg:grid-cols-3">
+        {/* Evidence Ledger (2 cols) */}
+        <Card className="lg:col-span-2">
+          <CardHeader>
+            <CardTitle className="text-base">Public Signal Evidence Ledger</CardTitle>
+            <CardDescription>
+              Verifiable public-source alt-data observations with baseline deltas and outbound
+              provenance links.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            {snapshots.length === 0 ? (
+              <div className="rounded-md border border-dashed border-border p-6 text-center text-xs text-muted-foreground">
+                No recent alt-data snapshots recorded for the current selection.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-border text-muted-foreground">
+                      <th className="pb-2 pr-3 font-medium">Captured</th>
+                      <th className="pb-2 pr-3 font-medium">Track</th>
+                      <th className="pb-2 pr-3 font-medium">Metric &amp; Market</th>
+                      <th className="pb-2 pr-3 text-right font-medium">Value</th>
+                      <th className="pb-2 pr-3 text-right font-medium">Delta</th>
+                      <th className="pb-2 text-right font-medium">Source</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {snapshots.map((snap) => (
+                      <tr key={snap.id} className="align-top">
+                        <td className="whitespace-nowrap py-2.5 pr-3 text-muted-foreground tabular-nums">
+                          {formatDateLabel(snap.captured_at)}
+                        </td>
+                        <td className="whitespace-nowrap py-2.5 pr-3">
+                          <Badge variant="outline">
+                            {SIGNAL_SHORT_LABELS[snap.signal_type as SignalType] ??
+                              snap.signal_type}
+                          </Badge>
+                        </td>
+                        <td className="py-2.5 pr-3">
+                          <p className="font-medium text-foreground">{snap.metric_name}</p>
+                          <p className="text-muted-foreground">
+                            {snap.market}
+                            {snap.entity_name ? ` · ${snap.entity_name}` : ""}
+                            {snap.entity_ticker ? ` (${snap.entity_ticker})` : ""}
+                          </p>
+                        </td>
+                        <td className="whitespace-nowrap py-2.5 pr-3 text-right font-medium tabular-nums">
+                          {formatNumber(snap.metric_value)} {snap.metric_unit}
+                        </td>
+                        <td className="whitespace-nowrap py-2.5 pr-3 text-right tabular-nums">
+                          <Badge variant={getDeltaVariant(snap.signal_type, snap.delta_pct)}>
+                            {formatDelta(snap.delta_pct)}
+                          </Badge>
+                        </td>
+                        <td className="whitespace-nowrap py-2.5 text-right">
+                          {isSafeHttpUrl(snap.source_url) ? (
+                            <a
+                              href={snap.source_url.trim()}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 font-medium text-foreground underline-offset-4 hover:underline"
+                            >
+                              Verify
+                              <ExternalLink className="h-3 w-3" />
+                            </a>
+                          ) : (
+                            <span className="text-muted-foreground">—</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        {/* Tracked Public Entities (1 col) */}
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <Building2 className="h-4 w-4 text-muted-foreground" />
+              Tracked Public Entities
+            </CardTitle>
+            <CardDescription>
+              Public REITs, developers, operators, and municipal counterparties.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            {entities.length === 0 ? (
+              <div className="rounded-md border border-dashed border-border p-6 text-center text-xs text-muted-foreground">
+                {committedMarket
+                  ? `No tracked public entities in ${committedMarket}.`
+                  : "No tracked public entities in the selected market."}
+              </div>
+            ) : (
+              <ul className="divide-y divide-border">
+                {entities.map((entity) => (
+                  <li key={entity.id} className="flex items-start justify-between gap-3 py-3">
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex items-center gap-1.5">
+                        <p className="truncate text-sm font-medium">{entity.name}</p>
+                        {entity.ticker ? (
+                          <span className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] font-semibold">
+                            {entity.ticker}
+                          </span>
+                        ) : null}
+                      </div>
+                      <p className="text-xs text-muted-foreground">
+                        {entity.entity_type.toUpperCase()} · {entity.market}
+                      </p>
+                      {isSafeHttpUrl(entity.website_url) ? (
+                        <a
+                          href={entity.website_url.trim()}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground hover:underline"
+                        >
+                          Public filings / portal
+                          <ExternalLink className="h-3 w-3" />
+                        </a>
+                      ) : null}
+                    </div>
+                    <Badge variant="secondary" className="shrink-0 tabular-nums">
+                      {entity.snapshot_count ?? 0} obs
+                    </Badge>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+    </div>
+  );
+}
