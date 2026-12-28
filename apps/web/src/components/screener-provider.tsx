@@ -135,6 +135,12 @@ interface ScreenerContextValue {
   startScreen: () => Promise<void>;
 }
 
+interface ScreenerStatusValue {
+  isStreaming: boolean;
+  hasUnreadCompletion: boolean;
+}
+
+const ScreenerStatusContext = createContext<ScreenerStatusValue | null>(null);
 const ScreenerContext = createContext<ScreenerContextValue | null>(null);
 
 export function ScreenerProvider({ children }: { children: React.ReactNode }) {
@@ -481,7 +487,24 @@ export function ScreenerProvider({ children }: { children: React.ReactNode }) {
     ],
   );
 
-  return <ScreenerContext.Provider value={value}>{children}</ScreenerContext.Provider>;
+  const statusValue = useMemo<ScreenerStatusValue>(
+    () => ({ isStreaming, hasUnreadCompletion }),
+    [isStreaming, hasUnreadCompletion],
+  );
+
+  return (
+    <ScreenerStatusContext.Provider value={statusValue}>
+      <ScreenerContext.Provider value={value}>{children}</ScreenerContext.Provider>
+    </ScreenerStatusContext.Provider>
+  );
+}
+
+export function useScreenerStatus(): ScreenerStatusValue {
+  const ctx = useContext(ScreenerStatusContext);
+  if (!ctx) {
+    throw new Error("useScreenerStatus must be used within ScreenerProvider");
+  }
+  return ctx;
 }
 
 export function useScreener(): ScreenerContextValue {

@@ -1,4 +1,4 @@
-import { TwinsGalleryClient } from "@/components/twins/twins-gallery-client";
+import { type TwinSortMode, TwinsGalleryClient } from "@/components/twins/twins-gallery-client";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { type ApiSchemas, createServerApiClient } from "@/lib/api/client";
@@ -24,24 +24,36 @@ async function loadTwins(): Promise<TwinsLoadResult> {
   }
 }
 
-export default async function HomePage() {
-  const result = await loadTwins();
+export default async function HomePage({
+  searchParams,
+}: {
+  searchParams: Promise<{ asset?: string | string[]; sort?: string | string[] }>;
+}) {
+  const [result, resolvedSearchParams] = await Promise.all([loadTwins(), searchParams]);
+
+  const rawAsset = resolvedSearchParams.asset;
+  const rawSort = resolvedSearchParams.sort;
+  const initialAssetClass =
+    typeof rawAsset === "string" && rawAsset.trim() ? rawAsset.trim() : "ALL";
+  const initialSort: TwinSortMode = rawSort === "updated" ? "updated" : "risk";
 
   return (
-    <div className="space-y-8">
-      <section className="flex flex-col gap-4 border-b border-border pb-6 sm:flex-row sm:items-end sm:justify-between">
-        <div className="space-y-1.5">
-          <Badge variant="outline">Always-On Public-Data Intelligence</Badge>
-          <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Deal Digital Twins</h1>
+    <div className="space-y-6">
+      <section className="flex flex-col gap-3 border-b border-border pb-4 sm:flex-row sm:items-end sm:justify-between">
+        <div className="min-w-0 space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-2xl font-semibold tracking-tight">Deal Digital Twins</h1>
+            <Badge variant="outline">Always-On Public Data</Badge>
+          </div>
           <p className="max-w-2xl text-sm text-muted-foreground">
-            Continuously monitored commercial real estate underwriting theses built exclusively from
-            public municipal filings, SEC disclosures, permits, and market feeds.
+            Monitored CRE underwriting theses built purely from public filings, permits, and market
+            feeds.
           </p>
         </div>
 
         <Link
           href="/screen"
-          className="inline-flex h-9 items-center justify-center gap-2 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-zinc-800"
+          className="inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <ShieldAlert className="h-4 w-4" />
           60s Red-Team Screen
@@ -60,14 +72,18 @@ export default async function HomePage() {
           <CardContent>
             <Link
               href="/"
-              className="inline-flex h-8 items-center rounded-md border border-border bg-background px-3 text-xs font-medium hover:bg-accent"
+              className="inline-flex h-8 items-center rounded-md border border-border bg-background px-3 text-xs font-medium transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               Retry
             </Link>
           </CardContent>
         </Card>
       ) : (
-        <TwinsGalleryClient initialTwins={result.items} />
+        <TwinsGalleryClient
+          initialTwins={result.items}
+          initialAssetClass={initialAssetClass}
+          initialSort={initialSort}
+        />
       )}
     </div>
   );

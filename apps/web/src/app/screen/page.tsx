@@ -11,7 +11,7 @@ async function loadInitialRecentScreens(): Promise<InitialRecentScreensResult> {
   try {
     const client = createServerApiClient();
     const { data, error } = await client.GET("/api/screen/recent", {
-      params: { query: { limit: 8 } },
+      params: { query: { limit: 25 } },
     });
     if (error || !data) {
       return {
@@ -25,23 +25,40 @@ async function loadInitialRecentScreens(): Promise<InitialRecentScreensResult> {
   }
 }
 
-export default async function ScreenerPage() {
-  const initialRecent = await loadInitialRecentScreens();
+export default async function ScreenerPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ run?: string | string[] }>;
+}) {
+  const [initialRecent, resolvedSearchParams] = await Promise.all([
+    loadInitialRecentScreens(),
+    searchParams,
+  ]);
+  const rawRun = resolvedSearchParams.run;
+  const initialRunId = typeof rawRun === "string" && rawRun.trim() ? rawRun.trim() : null;
 
   return (
-    <div className="space-y-6">
-      <div className="space-y-1.5 border-b border-border pb-5">
-        <Badge variant="outline">Public Red-Team Screener</Badge>
-        <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">
-          60-Second Public Deal Screener
-        </h1>
-        <p className="max-w-2xl text-sm text-muted-foreground">
-          Stream live public-web red-team underwriting grounded exclusively in municipal permits,
-          SEC disclosures, zoning records, and public REIT filings.
+    <div className="space-y-3 sm:space-y-4">
+      {/* Ultra-compact single-row header so the screener workspace sits above the fold */}
+      <header className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b border-border pb-2.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
+          <h1 className="text-lg font-semibold leading-tight tracking-tight sm:text-xl">
+            60-Second Public Deal Screener
+          </h1>
+          <Badge
+            variant="outline"
+            className="shrink-0 whitespace-nowrap font-mono text-[10px] uppercase"
+          >
+            Public Red-Team Screener
+          </Badge>
+        </div>
+        <p className="text-[11px] leading-snug text-muted-foreground sm:text-right sm:text-xs">
+          Permits · SEC filings · Zoning · Public REITs — stream live public-web red-teaming or
+          inspect archived runs.
         </p>
-      </div>
+      </header>
 
-      <ScreenerWorkspace initialRecent={initialRecent} />
+      <ScreenerWorkspace initialRecent={initialRecent} initialRunId={initialRunId} />
     </div>
   );
 }
