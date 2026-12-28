@@ -154,6 +154,8 @@ function formatTimestamp(iso: string): string {
       day: "numeric",
       hour: "numeric",
       minute: "2-digit",
+      timeZone: "UTC",
+      timeZoneName: "short",
     }).format(new Date(iso));
   } catch {
     return iso;
