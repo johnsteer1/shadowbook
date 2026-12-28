@@ -5,9 +5,10 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 from typing import Literal
-from urllib.parse import urlparse
 
 from pydantic import BaseModel, Field, field_validator
+
+from shadowbook.schemas.common import validate_http_url
 
 
 class RedFlagItem(BaseModel):
@@ -16,7 +17,14 @@ class RedFlagItem(BaseModel):
     severity: Literal["high", "medium", "low"]
     title: str = Field(min_length=2, max_length=240)
     detail: str = Field(min_length=2, max_length=2000)
-    citation_url: str | None = None
+    citation_url: str | None = Field(default=None, max_length=2048)
+
+    @field_validator("citation_url")
+    @classmethod
+    def _validate_citation_url(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        return validate_http_url(value)
 
 
 class ProposedHypothesis(BaseModel):
@@ -44,6 +52,11 @@ class PublicCitation(BaseModel):
     title: str = Field(min_length=1, max_length=300)
     url: str = Field(min_length=4, max_length=2048)
     excerpt: str = Field(default="", max_length=1000)
+
+    @field_validator("url")
+    @classmethod
+    def _validate_url(cls, value: str) -> str:
+        return validate_http_url(value)
 
 
 class ScreenerReport(BaseModel):
@@ -99,10 +112,7 @@ class ScreenerRequest(BaseModel):
             candidate = raw.strip()
             if not candidate:
                 continue
-            parsed = urlparse(candidate)
-            if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-                raise ValueError(f"Invalid public URL (must be http/https): {candidate}")
-            cleaned.append(candidate)
+            cleaned.append(validate_http_url(candidate))
         return cleaned
 
 

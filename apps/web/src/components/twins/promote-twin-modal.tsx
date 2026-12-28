@@ -1,11 +1,12 @@
 "use client";
 
+import { safeExternalUrl } from "@/components/twins/formatters";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { type ApiSchemas, apiClient } from "@/lib/api/client";
 import { AlertTriangle, Lock, Plus, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 const ASSET_CLASS_OPTIONS = [
   "Industrial",
@@ -70,6 +71,7 @@ export function PromoteTwinModal({ open, onClose, onPromoted }: PromoteTwinModal
   const [registerParallelMonitor, setRegisterParallelMonitor] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isAuthLocked, setIsAuthLocked] = useState(false);
 
@@ -90,6 +92,9 @@ export function PromoteTwinModal({ open, onClose, onPromoted }: PromoteTwinModal
 
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
+    if (submittingRef.current) {
+      return;
+    }
     setErrorMessage(null);
     setIsAuthLocked(false);
 
@@ -108,17 +113,24 @@ export function PromoteTwinModal({ open, onClose, onPromoted }: PromoteTwinModal
       .filter(Boolean);
 
     for (const url of parsedUrls) {
-      if (!url.startsWith("https://") && !url.startsWith("http://")) {
-        setErrorMessage(`Public source URLs must begin with https:// or http:// ("${url}").`);
+      if (!safeExternalUrl(url)) {
+        setErrorMessage(`Public source URLs must be valid http:// or https:// URLs ("${url}").`);
         return;
       }
     }
 
-    const initialProb = Number(hypInitialPct) / 100;
-    const breachThreshold = Number(hypThresholdPct) / 100;
+    const rawInitialPct = hypInitialPct.trim();
+    const rawThresholdPct = hypThresholdPct.trim();
+    if (rawInitialPct === "" || rawThresholdPct === "") {
+      setErrorMessage("Hypothesis probability and breach threshold are required (0% to 100%).");
+      return;
+    }
+
+    const initialProb = Number(rawInitialPct) / 100;
+    const breachThreshold = Number(rawThresholdPct) / 100;
     if (
-      Number.isNaN(initialProb) ||
-      Number.isNaN(breachThreshold) ||
+      !Number.isFinite(initialProb) ||
+      !Number.isFinite(breachThreshold) ||
       initialProb < 0 ||
       initialProb > 1 ||
       breachThreshold < 0 ||
@@ -142,6 +154,7 @@ export function PromoteTwinModal({ open, onClose, onPromoted }: PromoteTwinModal
         ]
       : [];
 
+    submittingRef.current = true;
     setSubmitting(true);
     try {
       const { data, error, response } = await apiClient.POST("/api/twins/promote", {
@@ -181,6 +194,7 @@ export function PromoteTwinModal({ open, onClose, onPromoted }: PromoteTwinModal
     } catch {
       setErrorMessage("Network error while communicating with Shadowbook API. Please retry.");
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   }
@@ -236,229 +250,248 @@ export function PromoteTwinModal({ open, onClose, onPromoted }: PromoteTwinModal
             </div>
           ) : null}
 
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <label htmlFor="promote-deal-name" className="block text-xs font-medium">
-                Deal / Property Name *
-              </label>
-              <Input
-                id="promote-deal-name"
-                required
-                placeholder="e.g., North Austin Logistics Park"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <label htmlFor="promote-asset-class" className="block text-xs font-medium">
-                Asset Class *
-              </label>
-              <select
-                id="promote-asset-class"
-                value={assetClass}
-                onChange={(e) => setAssetClass(e.target.value)}
-                className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                {ASSET_CLASS_OPTIONS.map((option) => (
-                  <option key={option} value={option}>
-                    {option}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="space-y-1.5">
-              <label htmlFor="promote-market" className="block text-xs font-medium">
-                Market *
-              </label>
-              <Input
-                id="promote-market"
-                required
-                placeholder="e.g., Austin, TX"
-                value={market}
-                onChange={(e) => setMarket(e.target.value)}
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <label htmlFor="promote-submarket" className="block text-xs font-medium">
-                Submarket
-              </label>
-              <Input
-                id="promote-submarket"
-                placeholder="e.g., North Tech Corridor"
-                value={submarket}
-                onChange={(e) => setSubmarket(e.target.value)}
-              />
-            </div>
-          </div>
-
-          <div className="space-y-1.5">
-            <label htmlFor="promote-address" className="block text-xs font-medium">
-              Public Address
-            </label>
-            <Input
-              id="promote-address"
-              placeholder="e.g., 12400 Burnet Rd, Austin, TX"
-              value={publicAddress}
-              onChange={(e) => setPublicAddress(e.target.value)}
-            />
-          </div>
-
-          <div className="space-y-1.5">
-            <label htmlFor="promote-thesis" className="block text-xs font-medium">
-              Public Underwriting Thesis Summary *
-            </label>
-            <textarea
-              id="promote-thesis"
-              required
-              rows={3}
-              placeholder="Summarize the public-data investment thesis, key supply/demand assumptions, and catalysts..."
-              value={thesisSummary}
-              onChange={(e) => setThesisSummary(e.target.value)}
-              className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-xs placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            />
-          </div>
-
-          <div className="space-y-1.5">
-            <label htmlFor="promote-source-urls" className="block text-xs font-medium">
-              Public Source URLs (one https:// URL per line)
-            </label>
-            <textarea
-              id="promote-source-urls"
-              rows={2}
-              placeholder="https://data.austintexas.gov/..."
-              value={sourceUrlsText}
-              onChange={(e) => setSourceUrlsText(e.target.value)}
-              className="w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-xs shadow-xs placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            />
-          </div>
-
-          <div className="space-y-3 rounded-md border border-border bg-muted/40 p-4">
-            <div className="flex items-center justify-between">
-              <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                Initial Underwriting Hypothesis (Optional)
-              </p>
-              <span className="text-[11px] text-muted-foreground">Auto-seeded if left blank</span>
-            </div>
-
-            <div className="space-y-1.5">
-              <label htmlFor="promote-hyp-title" className="block text-xs font-medium">
-                Hypothesis Statement
-              </label>
-              <Input
-                id="promote-hyp-title"
-                placeholder="e.g., Competing industrial deliveries stay under 5% of submarket stock"
-                value={hypTitle}
-                onChange={(e) => setHypTitle(e.target.value)}
-              />
-            </div>
-
-            <div className="grid gap-3 sm:grid-cols-4">
-              <div className="space-y-1">
-                <label htmlFor="promote-hyp-category" className="block text-xs font-medium">
-                  Category
+          <fieldset disabled={submitting} className="space-y-5 disabled:opacity-70">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <label htmlFor="promote-deal-name" className="block text-xs font-medium">
+                  Deal / Property Name *
                 </label>
                 <Input
-                  id="promote-hyp-category"
-                  placeholder="supply"
-                  value={hypCategory}
-                  onChange={(e) => setHypCategory(e.target.value)}
+                  id="promote-deal-name"
+                  required
+                  disabled={submitting}
+                  placeholder="e.g., North Austin Logistics Park"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
                 />
               </div>
 
-              <div className="space-y-1">
-                <label htmlFor="promote-hyp-initial" className="block text-xs font-medium">
-                  Initial Prob (%)
-                </label>
-                <Input
-                  id="promote-hyp-initial"
-                  type="number"
-                  min={0}
-                  max={100}
-                  value={hypInitialPct}
-                  onChange={(e) => setHypInitialPct(e.target.value)}
-                />
-              </div>
-
-              <div className="space-y-1">
-                <label htmlFor="promote-hyp-threshold" className="block text-xs font-medium">
-                  Breach Threshold (%)
-                </label>
-                <Input
-                  id="promote-hyp-threshold"
-                  type="number"
-                  min={0}
-                  max={100}
-                  value={hypThresholdPct}
-                  onChange={(e) => setHypThresholdPct(e.target.value)}
-                />
-              </div>
-
-              <div className="space-y-1">
-                <label htmlFor="promote-hyp-direction" className="block text-xs font-medium">
-                  Breach Direction
+              <div className="space-y-1.5">
+                <label htmlFor="promote-asset-class" className="block text-xs font-medium">
+                  Asset Class *
                 </label>
                 <select
-                  id="promote-hyp-direction"
-                  value={hypDirection}
-                  onChange={(e) => setHypDirection(e.target.value === "above" ? "above" : "below")}
-                  className="flex h-9 w-full rounded-md border border-input bg-background px-2 py-1 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  id="promote-asset-class"
+                  disabled={submitting}
+                  value={assetClass}
+                  onChange={(e) => setAssetClass(e.target.value)}
+                  className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
                 >
-                  <option value="below">Falls ≤ Threshold</option>
-                  <option value="above">Rises ≥ Threshold</option>
-                </select>
-              </div>
-            </div>
-          </div>
-
-          <div className="space-y-3 rounded-md border border-border bg-muted/40 p-4">
-            <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-              Always-On Public Monitor
-            </p>
-            <div className="grid gap-3 sm:grid-cols-3">
-              <div className="space-y-1 sm:col-span-2">
-                <label htmlFor="promote-monitor-query" className="block text-xs font-medium">
-                  Monitor Query
-                </label>
-                <Input
-                  id="promote-monitor-query"
-                  placeholder="Optional custom query for municipal permits & public filings"
-                  value={monitorQuery}
-                  onChange={(e) => setMonitorQuery(e.target.value)}
-                />
-              </div>
-
-              <div className="space-y-1">
-                <label htmlFor="promote-monitor-freq" className="block text-xs font-medium">
-                  Cadence
-                </label>
-                <select
-                  id="promote-monitor-freq"
-                  value={monitorFrequency}
-                  onChange={(e) => setMonitorFrequency(e.target.value as MonitorFrequency)}
-                  className="flex h-9 w-full rounded-md border border-input bg-background px-2 py-1 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  {FREQUENCY_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
+                  {ASSET_CLASS_OPTIONS.map((option) => (
+                    <option key={option} value={option}>
+                      {option}
                     </option>
                   ))}
                 </select>
               </div>
+
+              <div className="space-y-1.5">
+                <label htmlFor="promote-market" className="block text-xs font-medium">
+                  Market *
+                </label>
+                <Input
+                  id="promote-market"
+                  required
+                  disabled={submitting}
+                  placeholder="e.g., Austin, TX"
+                  value={market}
+                  onChange={(e) => setMarket(e.target.value)}
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label htmlFor="promote-submarket" className="block text-xs font-medium">
+                  Submarket
+                </label>
+                <Input
+                  id="promote-submarket"
+                  disabled={submitting}
+                  placeholder="e.g., North Tech Corridor"
+                  value={submarket}
+                  onChange={(e) => setSubmarket(e.target.value)}
+                />
+              </div>
             </div>
 
-            <label className="flex items-center gap-2 text-xs text-muted-foreground">
-              <input
-                type="checkbox"
-                checked={registerParallelMonitor}
-                onChange={(e) => setRegisterParallelMonitor(e.target.checked)}
-                className="h-4 w-4 rounded border-input accent-primary"
+            <div className="space-y-1.5">
+              <label htmlFor="promote-address" className="block text-xs font-medium">
+                Public Address
+              </label>
+              <Input
+                id="promote-address"
+                disabled={submitting}
+                placeholder="e.g., 12400 Burnet Rd, Austin, TX"
+                value={publicAddress}
+                onChange={(e) => setPublicAddress(e.target.value)}
               />
-              <span>Register live Parallel Web Systems monitor webhook immediately</span>
-            </label>
-          </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label htmlFor="promote-thesis" className="block text-xs font-medium">
+                Public Underwriting Thesis Summary *
+              </label>
+              <textarea
+                id="promote-thesis"
+                required
+                rows={3}
+                disabled={submitting}
+                placeholder="Summarize the public-data investment thesis, key supply/demand assumptions, and catalysts..."
+                value={thesisSummary}
+                onChange={(e) => setThesisSummary(e.target.value)}
+                className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-xs placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label htmlFor="promote-source-urls" className="block text-xs font-medium">
+                Public Source URLs (one https:// URL per line)
+              </label>
+              <textarea
+                id="promote-source-urls"
+                rows={2}
+                disabled={submitting}
+                placeholder="https://data.austintexas.gov/..."
+                value={sourceUrlsText}
+                onChange={(e) => setSourceUrlsText(e.target.value)}
+                className="w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-xs shadow-xs placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+              />
+            </div>
+
+            <div className="space-y-3 rounded-md border border-border bg-muted/40 p-4">
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  Initial Underwriting Hypothesis (Optional)
+                </p>
+                <span className="text-[11px] text-muted-foreground">Auto-seeded if left blank</span>
+              </div>
+
+              <div className="space-y-1.5">
+                <label htmlFor="promote-hyp-title" className="block text-xs font-medium">
+                  Hypothesis Statement
+                </label>
+                <Input
+                  id="promote-hyp-title"
+                  disabled={submitting}
+                  placeholder="e.g., Competing industrial deliveries stay under 5% of submarket stock"
+                  value={hypTitle}
+                  onChange={(e) => setHypTitle(e.target.value)}
+                />
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-4">
+                <div className="space-y-1">
+                  <label htmlFor="promote-hyp-category" className="block text-xs font-medium">
+                    Category
+                  </label>
+                  <Input
+                    id="promote-hyp-category"
+                    disabled={submitting}
+                    placeholder="supply"
+                    value={hypCategory}
+                    onChange={(e) => setHypCategory(e.target.value)}
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label htmlFor="promote-hyp-initial" className="block text-xs font-medium">
+                    Initial Prob (%)
+                  </label>
+                  <Input
+                    id="promote-hyp-initial"
+                    type="number"
+                    min={0}
+                    max={100}
+                    disabled={submitting}
+                    value={hypInitialPct}
+                    onChange={(e) => setHypInitialPct(e.target.value)}
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label htmlFor="promote-hyp-threshold" className="block text-xs font-medium">
+                    Breach Threshold (%)
+                  </label>
+                  <Input
+                    id="promote-hyp-threshold"
+                    type="number"
+                    min={0}
+                    max={100}
+                    disabled={submitting}
+                    value={hypThresholdPct}
+                    onChange={(e) => setHypThresholdPct(e.target.value)}
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label htmlFor="promote-hyp-direction" className="block text-xs font-medium">
+                    Breach Direction
+                  </label>
+                  <select
+                    id="promote-hyp-direction"
+                    disabled={submitting}
+                    value={hypDirection}
+                    onChange={(e) =>
+                      setHypDirection(e.target.value === "above" ? "above" : "below")
+                    }
+                    className="flex h-9 w-full rounded-md border border-input bg-background px-2 py-1 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                  >
+                    <option value="below">Falls ≤ Threshold</option>
+                    <option value="above">Rises ≥ Threshold</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-3 rounded-md border border-border bg-muted/40 p-4">
+              <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Always-On Public Monitor
+              </p>
+              <div className="grid gap-3 sm:grid-cols-3">
+                <div className="space-y-1 sm:col-span-2">
+                  <label htmlFor="promote-monitor-query" className="block text-xs font-medium">
+                    Monitor Query
+                  </label>
+                  <Input
+                    id="promote-monitor-query"
+                    disabled={submitting}
+                    placeholder="Optional custom query for municipal permits & public filings"
+                    value={monitorQuery}
+                    onChange={(e) => setMonitorQuery(e.target.value)}
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label htmlFor="promote-monitor-freq" className="block text-xs font-medium">
+                    Cadence
+                  </label>
+                  <select
+                    id="promote-monitor-freq"
+                    disabled={submitting}
+                    value={monitorFrequency}
+                    onChange={(e) => setMonitorFrequency(e.target.value as MonitorFrequency)}
+                    className="flex h-9 w-full rounded-md border border-input bg-background px-2 py-1 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                  >
+                    {FREQUENCY_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                <input
+                  type="checkbox"
+                  disabled={submitting}
+                  checked={registerParallelMonitor}
+                  onChange={(e) => setRegisterParallelMonitor(e.target.checked)}
+                  className="h-4 w-4 rounded border-input accent-primary disabled:opacity-50"
+                />
+                <span>Register live Parallel Web Systems monitor webhook immediately</span>
+              </label>
+            </div>
+          </fieldset>
 
           <div className="flex items-center justify-end gap-2 border-t border-border pt-4">
             <Button type="button" variant="outline" onClick={onClose} disabled={submitting}>

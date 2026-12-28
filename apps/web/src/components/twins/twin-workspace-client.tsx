@@ -27,7 +27,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 interface TwinWorkspaceClientProps {
   initialTwin: ApiSchemas["TwinDetailResponse"];
@@ -68,6 +68,15 @@ export function TwinWorkspaceClient({ initialTwin }: TwinWorkspaceClientProps) {
   const [researchAuthLocked, setResearchAuthLocked] = useState(false);
   const [researchBanner, setResearchBanner] = useState<ResearchBannerState | null>(null);
 
+  const researchInFlightRef = useRef(false);
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
+
   const hypotheses = twin.hypotheses ?? [];
   const monitors = twin.monitors ?? [];
   const events = twin.events ?? [];
@@ -80,6 +89,15 @@ export function TwinWorkspaceClient({ initialTwin }: TwinWorkspaceClientProps) {
     if (event) {
       event.preventDefault();
     }
+    if (researchInFlightRef.current) {
+      return;
+    }
+    researchInFlightRef.current = true;
+
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     setResearchBusy(true);
     setResearchError(null);
     setResearchAuthLocked(false);
@@ -93,7 +111,12 @@ export function TwinWorkspaceClient({ initialTwin }: TwinWorkspaceClientProps) {
           search_mode: "fast",
           max_results: 6,
         },
+        signal: controller.signal,
       });
+
+      if (controller.signal.aborted) {
+        return;
+      }
 
       if (response.status === 401) {
         setResearchAuthLocked(true);
@@ -129,10 +152,19 @@ export function TwinWorkspaceClient({ initialTwin }: TwinWorkspaceClientProps) {
       ) {
         setSelectedHypothesisId(getDefaultHypothesisId(data.twin));
       }
-    } catch {
+    } catch (err) {
+      if (controller.signal.aborted || (err instanceof DOMException && err.name === "AbortError")) {
+        return;
+      }
       setResearchError("Network error while running deep research. Please retry.");
     } finally {
-      setResearchBusy(false);
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
+      researchInFlightRef.current = false;
+      if (!controller.signal.aborted) {
+        setResearchBusy(false);
+      }
     }
   }
 

@@ -13,13 +13,14 @@ from fastapi import APIRouter, Depends, Query, Request
 from pydantic import ValidationError
 from pydantic_ai.models import Model
 from sqlalchemy import desc, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sse_starlette.event import ServerSentEvent
 from sse_starlette.sse import EventSourceResponse
 
 from shadowbook.agents.deps import ShadowDeps
 from shadowbook.agents.screener import SCREENER_AGENT_NAME, run_public_screener
 from shadowbook.api.auth import require_paid_access
+from shadowbook.api.dependencies import get_accounting_session_factory
 from shadowbook.config import Settings, get_settings
 from shadowbook.db.models import AgentRun
 from shadowbook.db.session import get_db
@@ -103,6 +104,9 @@ async def screen_public_deal(
     payload: ScreenerRequest,
     request: Request,
     db: AsyncSession = Depends(get_db),
+    accounting_session_factory: async_sessionmaker[AsyncSession] | None = Depends(
+        get_accounting_session_factory
+    ),
     settings: Settings = Depends(get_settings),
     model: Model | str = Depends(get_screener_model),
 ) -> EventSourceResponse:
@@ -111,7 +115,11 @@ async def screen_public_deal(
     async def event_stream() -> AsyncIterator[ServerSentEvent]:
         queue: asyncio.Queue[tuple[str, dict[str, Any]] | None] = asyncio.Queue()
         seen_urls: set[str] = set()
-        parallel = ParallelClient(db=db, settings=settings)
+        parallel = ParallelClient(
+            db=db,
+            accounting_session_factory=accounting_session_factory,
+            settings=settings,
+        )
 
         async def emit(event_name: str, data: dict[str, Any]) -> None:
             await queue.put((event_name, data))

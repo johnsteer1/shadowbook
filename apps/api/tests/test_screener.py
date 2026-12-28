@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import sys
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -12,16 +13,19 @@ from typing import Any
 import httpx
 import pytest
 import respx
+from pydantic_ai import Agent
 from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.usage import RequestUsage
 from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from shadowbook.agents.base import deserialize_messages
 from shadowbook.agents.deps import ShadowDeps
 from shadowbook.agents.screener import SCREENER_AGENT_NAME, run_public_screener
+from shadowbook.agents.tools import register_parallel_tools
+from shadowbook.api.dependencies import get_accounting_session_factory
 from shadowbook.api.routes.screener import get_screener_model
 from shadowbook.config import Settings, get_settings
 from shadowbook.db.models import (
@@ -308,6 +312,9 @@ async def test_parallel_tools_graceful_spend_cap_and_extract(
         captured_citations.append(citation)
 
     def _tool_exercise_model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        # 60s screener must NOT expose the expensive launch_deep_research_task tool
+        tool_names = {tool.name for tool in info.function_tools}
+        assert tool_names == {"search_public_web", "extract_public_urls"}
         if len(messages) == 1:
             return ModelResponse(
                 parts=[
@@ -318,14 +325,6 @@ async def test_parallel_tools_graceful_spend_cap_and_extract(
                             "objective": "Extract occupancy from 10-K",
                         },
                         tool_call_id="c1",
-                    ),
-                    ToolCallPart(
-                        tool_name="launch_deep_research_task",
-                        args={
-                            "input_prompt": "Deep check SEC occupancy trends",
-                            "processor": "lite",
-                        },
-                        tool_call_id="c2",
                     ),
                 ]
             )
@@ -362,6 +361,44 @@ async def test_parallel_tools_graceful_spend_cap_and_extract(
         assert run.status == "completed"
         assert len(captured_citations) == 1
         assert captured_citations[0]["url"] == "https://example.org/sec-10k"
+
+        # Explicitly opt in to launch_deep_research_task on a separate deep-research agent
+        def _deep_task_model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+            tool_names = {tool.name for tool in info.function_tools}
+            assert "launch_deep_research_task" in tool_names
+            if len(messages) == 1:
+                return ModelResponse(
+                    parts=[
+                        ToolCallPart(
+                            tool_name="launch_deep_research_task",
+                            args={
+                                "input_prompt": "Deep check SEC occupancy trends",
+                                "processor": "lite",
+                            },
+                            tool_call_id="c2",
+                        )
+                    ]
+                )
+            return ModelResponse(
+                parts=[
+                    ToolCallPart(
+                        tool_name=info.output_tools[0].name,
+                        args=_sample_report_dict(),
+                        tool_call_id="c4",
+                    )
+                ]
+            )
+
+        deep_agent: Agent[ShadowDeps, ScreenerReport] = register_parallel_tools(
+            Agent(
+                FunctionModel(_deep_task_model),
+                deps_type=ShadowDeps,
+                output_type=ScreenerReport,
+            ),
+            include_deep_research=True,
+        )
+        deep_res = await deep_agent.run("Run deep research", deps=deps)
+        assert isinstance(deep_res.output, ScreenerReport)
     finally:
         await parallel.aclose()
 
@@ -429,6 +466,7 @@ async def test_screener_agent_with_test_model(
 @respx.mock
 async def test_screen_sse_endpoint_auth_stream_persistence_and_recent(
     db_session: AsyncSession,
+    db_session_factory: async_sessionmaker[AsyncSession],
     test_settings: Settings,
 ) -> None:
     """Verify POST /api/screen auth (401), unlocked SSE (200), persistence, and /recent."""
@@ -449,6 +487,7 @@ async def test_screen_sse_endpoint_auth_stream_persistence_and_recent(
     )
 
     app = create_app(enable_telemetry=False)
+    use_postgres = os.environ.get("SHADOWBOOK_INTEGRATION_DB") == "1"
 
     async def _override_db() -> AsyncIterator[AsyncSession]:
         yield db_session
@@ -456,6 +495,9 @@ async def test_screen_sse_endpoint_auth_stream_persistence_and_recent(
     app.dependency_overrides[get_db] = _override_db
     app.dependency_overrides[get_settings] = lambda: test_settings
     app.dependency_overrides[get_screener_model] = _build_deterministic_screener_model
+    app.dependency_overrides[get_accounting_session_factory] = lambda: (
+        db_session_factory if use_postgres else None
+    )
 
     payload = {
         "deal_prompt": "North Tech Corridor 420k SF industrial facility in Round Rock, TX",
@@ -533,6 +575,7 @@ async def test_screen_sse_endpoint_auth_stream_persistence_and_recent(
 
 async def test_screen_sse_emits_error_event_on_agent_failure(
     db_session: AsyncSession,
+    db_session_factory: async_sessionmaker[AsyncSession],
     test_settings: Settings,
 ) -> None:
     """Verify POST /api/screen emits a structured error SSE event and logs failed AgentRun."""
@@ -541,6 +584,7 @@ async def test_screen_sse_emits_error_event_on_agent_failure(
         raise RuntimeError("Simulated upstream LLM outage")
 
     app = create_app(enable_telemetry=False)
+    use_postgres = os.environ.get("SHADOWBOOK_INTEGRATION_DB") == "1"
 
     async def _override_db() -> AsyncIterator[AsyncSession]:
         yield db_session
@@ -548,6 +592,9 @@ async def test_screen_sse_emits_error_event_on_agent_failure(
     app.dependency_overrides[get_db] = _override_db
     app.dependency_overrides[get_settings] = lambda: test_settings
     app.dependency_overrides[get_screener_model] = lambda: FunctionModel(_failing_model)
+    app.dependency_overrides[get_accounting_session_factory] = lambda: (
+        db_session_factory if use_postgres else None
+    )
 
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:

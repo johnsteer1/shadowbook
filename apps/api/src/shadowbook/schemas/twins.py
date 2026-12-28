@@ -8,6 +8,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from shadowbook.schemas.common import validate_http_url
 from shadowbook.schemas.triage import TriageDecision
 
 
@@ -165,12 +166,10 @@ class PromoteTwinRequest(BaseModel):
     def validate_public_urls(cls, urls: list[str]) -> list[str]:
         cleaned: list[str] = []
         for raw in urls:
-            url = raw.strip()
-            if not url:
+            candidate = raw.strip()
+            if not candidate:
                 continue
-            if not (url.startswith("https://") or url.startswith("http://")):
-                raise ValueError("public_source_urls must use http:// or https:// schemes.")
-            cleaned.append(url)
+            cleaned.append(validate_http_url(candidate))
         return cleaned
 
 

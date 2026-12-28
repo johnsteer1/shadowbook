@@ -6,6 +6,8 @@ INVARIANT: All HTTP calls to api.parallel.ai MUST live exclusively in this modul
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import logging
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -18,7 +20,9 @@ from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from shadowbook.config import Settings, get_settings
-from shadowbook.db.models import ApiUsageLedger
+from shadowbook.db.models import AgentRun, ApiUsageLedger, Twin
+
+logger = logging.getLogger(__name__)
 
 # Fixed advisory lock key dedicated to serializing Parallel daily spend reservations on Postgres.
 _PARALLEL_SPEND_LOCK_KEY = 738_219_401
@@ -47,7 +51,13 @@ ESTIMATED_SKU_COST_USD: dict[str, float] = {
 def _sanitize_path_segment(value: str, field_name: str) -> str:
     """Validate and URL-encode a single path segment identifier."""
     cleaned = value.strip()
-    if not cleaned or "/" in cleaned or "\\" in cleaned or ".." in cleaned:
+    if (
+        not cleaned
+        or cleaned in {".", ".."}
+        or "/" in cleaned
+        or "\\" in cleaned
+        or ".." in cleaned
+    ):
         raise ValueError(f"{field_name} must be a non-empty identifier without path separators.")
     return quote(cleaned, safe="")
 
@@ -220,17 +230,34 @@ class ParallelClient:
                         f"Daily Parallel spend cap (${cap:.2f}) exceeded "
                         f"(spent=${spent:.4f}, next=${estimated_cost_usd:.4f})."
                     )
+            resolved_twin_id = twin_id
+            resolved_agent_run_id = agent_run_id
+            extra_meta = dict(metadata or {})
+            if self._accounting_session_factory is not None:
+                if (
+                    resolved_twin_id is not None
+                    and await session.get(Twin, resolved_twin_id) is None
+                ):
+                    extra_meta["pending_twin_id"] = str(resolved_twin_id)
+                    resolved_twin_id = None
+                if (
+                    resolved_agent_run_id is not None
+                    and await session.get(AgentRun, resolved_agent_run_id) is None
+                ):
+                    extra_meta["pending_agent_run_id"] = str(resolved_agent_run_id)
+                    resolved_agent_run_id = None
+
             entry = ApiUsageLedger(
                 service="parallel",
                 endpoint=endpoint,
                 model_or_sku=sku,
-                twin_id=twin_id,
-                agent_run_id=agent_run_id,
+                twin_id=resolved_twin_id,
+                agent_run_id=resolved_agent_run_id,
                 units=units,
                 estimated_cost_usd=estimated_cost_usd,
                 latency_ms=0,
                 status_code=0,
-                metadata_json={**(metadata or {}), "state": "reserved"},
+                metadata_json={**extra_meta, "state": "reserved"},
             )
             session.add(entry)
             await session.flush()
@@ -251,8 +278,10 @@ class ParallelClient:
         latency_ms: int,
         status_code: int,
         error: str | None = None,
+        state: Literal["completed", "failed", "cancelled"] | None = None,
     ) -> None:
         """Reconcile a previously reserved ApiUsageLedger row with HTTP outcome."""
+        resolved_state = state or ("failed" if error else "completed")
 
         async def _do_update(session: AsyncSession) -> None:
             entry = await session.get(ApiUsageLedger, ledger_id)
@@ -261,7 +290,7 @@ class ParallelClient:
             entry.latency_ms = latency_ms
             entry.status_code = status_code
             updated_meta = dict(entry.metadata_json or {})
-            updated_meta["state"] = "failed" if error else "completed"
+            updated_meta["state"] = resolved_state
             if error:
                 updated_meta["error"] = error[:500]
             entry.metadata_json = updated_meta
@@ -307,6 +336,17 @@ class ParallelClient:
                 )
             else:
                 response = await self._http.request(method, endpoint, headers=self._headers())
+        except asyncio.CancelledError:
+            latency_ms = int((time.perf_counter() - start) * 1000)
+            with contextlib.suppress(Exception):
+                await self._finalize_reservation(
+                    ledger_id,
+                    latency_ms=latency_ms,
+                    status_code=0,
+                    error="CancelledError: request cancelled",
+                    state="cancelled",
+                )
+            raise
         except Exception as exc:
             latency_ms = int((time.perf_counter() - start) * 1000)
             await self._finalize_reservation(

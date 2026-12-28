@@ -231,6 +231,7 @@ export function ScreenerWorkspace({
   function handleInspectRecent(item: RecentScreenItem) {
     if (!item.report) return;
     abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
     setIsStreaming(false);
     setAuthRequired(false);
     setStreamError(null);
@@ -372,6 +373,10 @@ export function ScreenerWorkspace({
         signal: controller.signal,
       });
 
+      if (controller.signal.aborted) {
+        return;
+      }
+
       if (response.status === 401) {
         setAuthRequired(true);
         setPhase("idle");
@@ -406,8 +411,12 @@ export function ScreenerWorkspace({
 
       while (true) {
         const { done, value } = await reader.read();
+        if (controller.signal.aborted) {
+          return;
+        }
         if (done) break;
-        buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+        buffer += decoder.decode(value, { stream: true });
+        buffer = buffer.replace(/\r\n/g, "\n");
         const blocks = buffer.split("\n\n");
         buffer = blocks.pop() ?? "";
         for (const block of blocks) {
@@ -420,8 +429,11 @@ export function ScreenerWorkspace({
         }
       }
 
-      const trailing = buffer.trim();
-      if (trailing) {
+      buffer += decoder.decode();
+      buffer = buffer.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+      for (const block of buffer.split("\n\n")) {
+        const trailing = block.trim();
+        if (!trailing) continue;
         const parsed = parseSseBlock(trailing);
         if (parsed) {
           if (parsed.event === "done") completedSuccessfully = true;
@@ -430,12 +442,16 @@ export function ScreenerWorkspace({
         }
       }
 
+      if (controller.signal.aborted) {
+        return;
+      }
+
       if (!completedSuccessfully && !receivedErrorEvent) {
         setPhase("error");
         setStreamError("Screening stream ended unexpectedly before completing. Please retry.");
       }
     } catch (err) {
-      if (err instanceof DOMException && err.name === "AbortError") {
+      if (controller.signal.aborted || (err instanceof DOMException && err.name === "AbortError")) {
         return;
       }
       setPhase("error");
@@ -443,11 +459,11 @@ export function ScreenerWorkspace({
     } finally {
       if (abortControllerRef.current === controller) {
         abortControllerRef.current = null;
+        setIsStreaming(false);
       }
-      setIsStreaming(false);
     }
 
-    if (completedSuccessfully) {
+    if (completedSuccessfully && !controller.signal.aborted) {
       await refreshRecentScreens();
     }
   }

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -23,6 +24,8 @@ from shadowbook.db.session import get_db
 from shadowbook.parallel.client import ParallelClient
 from shadowbook.schemas.triage import ParallelWebhookPayload, ParallelWebhookResponse
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/webhooks", tags=["webhooks"])
 
 
@@ -31,14 +34,15 @@ def _verify_webhook_signature(
     raw_body: bytes,
     settings: Settings,
 ) -> None:
-    """Verify HMAC-SHA256 signature on incoming webhook requests when webhook_secret is set."""
-    if not settings.webhook_secret:
-        if settings.is_production:
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Webhook signature verification is not configured.",
-            )
-        return
+    """Verify HMAC-SHA256 signature on incoming webhook requests (fail-closed by default)."""
+    secret = settings.webhook_secret.strip()
+    if not secret:
+        if settings.allow_unsigned_webhooks_in_dev and not settings.is_production:
+            return
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Webhook signature verification is not configured.",
+        )
 
     raw_sig = request.headers.get("x-shadowbook-signature") or request.headers.get(
         "x-parallel-signature"
@@ -54,7 +58,7 @@ def _verify_webhook_signature(
         provided = provided[7:].strip()
 
     expected = hmac.new(
-        settings.webhook_secret.encode("utf-8"),
+        secret.encode("utf-8"),
         raw_body,
         hashlib.sha256,
     ).hexdigest()
@@ -123,13 +127,14 @@ async def receive_parallel_webhook(
             detail=exc.errors(),
         ) from exc
 
-    external_id = payload.resolved_external_id()
-    if external_id:
-        existing = (
-            await db.execute(select(Event).where(Event.external_id == external_id))
-        ).scalar_one_or_none()
-        if existing is not None:
-            return await _build_duplicate_response(db, existing)
+    external_id = (
+        payload.resolved_external_id() or f"body-sha256:{hashlib.sha256(raw_body).hexdigest()}"
+    )
+    existing = (
+        await db.execute(select(Event).where(Event.external_id == external_id))
+    ).scalar_one_or_none()
+    if existing is not None:
+        return await _build_duplicate_response(db, existing)
 
     monitor: Monitor | None = None
     twin: Twin | None = None
@@ -188,13 +193,27 @@ async def receive_parallel_webhook(
             detail="Conflicting webhook event record.",
         ) from exc
 
-    triage_result = await triage_monitor_event(
-        db=db,
-        parallel=parallel,
-        settings=settings,
-        event=event,
-        model_override=model_override,
-    )
+    try:
+        triage_result = await triage_monitor_event(
+            db=db,
+            parallel=parallel,
+            settings=settings,
+            event=event,
+            model_override=model_override,
+        )
+    except Exception as exc:
+        logger.exception("Triage evaluation failed for webhook event %s", event.id)
+        if event.triage_status != "failed":
+            event.triage_status = "failed"
+        try:
+            await db.commit()
+        except Exception:
+            logger.exception("Failed to commit failed triage audit trail for event %s", event.id)
+            await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Triage evaluation failed.",
+        ) from exc
     await db.commit()
 
     return ParallelWebhookResponse(

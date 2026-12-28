@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 
 from pydantic_ai import Agent
 from pydantic_ai.models import Model
+from pydantic_ai.usage import UsageLimits
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -20,7 +21,9 @@ from shadowbook.config import Settings
 from shadowbook.db.base import utcnow
 from shadowbook.db.models import AgentRun, Event, Hypothesis, HypothesisHistory, Twin
 from shadowbook.parallel.client import ParallelClient
-from shadowbook.schemas.triage import TriageDecision
+from shadowbook.schemas.triage import HypothesisProbabilityUpdate, TriageDecision
+
+TRIAGE_USAGE_LIMITS = UsageLimits(request_limit=4, tool_calls_limit=0)
 
 TRIAGE_INSTRUCTIONS = (
     "You are Shadowbook's Always-On Real Estate Deal Intelligence Triage Agent. "
@@ -157,6 +160,7 @@ async def triage_monitor_event(
             prompt,
             deps=deps,
             model_settings=build_model_settings(strong=False),
+            usage_limits=TRIAGE_USAGE_LIMITS,
         )
     except Exception as exc:
         latency_ms = int((time.perf_counter() - start) * 1000)
@@ -183,15 +187,40 @@ async def triage_monitor_event(
     input_tokens = int(getattr(usage, "input_tokens", 0) or 0)
     output_tokens = int(getattr(usage, "output_tokens", 0) or 0)
 
-    hyp_by_id = {h.id: h for h in active_hypotheses}
+    # Deduplicate updates by hypothesis_id (deterministic last-wins) to prevent double-counting.
+    deduped_updates: dict[uuid.UUID, HypothesisProbabilityUpdate] = {}
+    for update in decision.hypothesis_updates:
+        deduped_updates[update.hypothesis_id] = update
+
+    target_ids = sorted(deduped_updates.keys())
+    locked_hyps: dict[uuid.UUID, Hypothesis] = {}
+    if target_ids:
+        lock_stmt = (
+            select(Hypothesis)
+            .where(
+                Hypothesis.twin_id == twin.id,
+                Hypothesis.id.in_(target_ids),
+                Hypothesis.status != "archived",
+            )
+            .order_by(Hypothesis.id)
+        )
+        bind = db.get_bind()
+        if bind is not None and bind.dialect.name == "postgresql":
+            lock_stmt = lock_stmt.with_for_update()
+        locked_rows = (
+            (await db.execute(lock_stmt.execution_options(populate_existing=True))).scalars().all()
+        )
+        locked_hyps = {h.id: h for h in locked_rows}
+
     updated_ids: list[uuid.UUID] = []
     breached_ids: list[uuid.UUID] = []
     now = utcnow()
 
-    for update in decision.hypothesis_updates:
-        hyp = hyp_by_id.get(update.hypothesis_id)
+    for hyp_id in target_ids:
+        hyp = locked_hyps.get(hyp_id)
         if hyp is None:
             continue
+        update = deduped_updates[hyp_id]
 
         previous_prob = float(hyp.current_prob)
         clamped_prob = round(max(0.0, min(1.0, float(update.new_prob))), 4)

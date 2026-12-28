@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import urlsplit
 
 import httpx
 from pydantic_ai import Agent, RunContext
@@ -20,8 +20,11 @@ _ALLOWED_TASK_PROCESSORS = {"lite", "base", "core", "pro"}
 
 
 def _is_valid_public_url(url: str) -> bool:
-    parsed = urlparse(url.strip())
-    return parsed.scheme in _VALID_URL_SCHEMES and bool(parsed.netloc)
+    candidate = url.strip()
+    if not candidate or len(candidate) > 2048 or any(ch.isspace() for ch in candidate):
+        return False
+    parsed = urlsplit(candidate)
+    return parsed.scheme.lower() in _VALID_URL_SCHEMES and bool(parsed.netloc)
 
 
 async def _emit_citation(
@@ -223,9 +226,12 @@ async def launch_deep_research_task(
 
 def register_parallel_tools[OutputT](
     agent: Agent[ShadowDeps, OutputT],
+    *,
+    include_deep_research: bool = False,
 ) -> Agent[ShadowDeps, OutputT]:
-    """Attach Parallel public web search, extraction, and deep-research tools to an agent."""
+    """Attach Parallel public web search and extraction (plus optional deep-research) tools."""
     agent.tool(search_public_web)
     agent.tool(extract_public_urls)
-    agent.tool(launch_deep_research_task)
+    if include_deep_research:
+        agent.tool(launch_deep_research_task)
     return agent
