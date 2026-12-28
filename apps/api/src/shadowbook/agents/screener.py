@@ -19,7 +19,7 @@ from shadowbook.db.models import AgentRun
 from shadowbook.schemas.screener import ScreenerReport, ScreenerRequest
 
 SCREENER_AGENT_NAME = "public_screener"
-SCREENER_TIMEOUT_SECONDS = 55.0
+SCREENER_TIMEOUT_SECONDS = 120.0
 SCREENER_USAGE_LIMITS = UsageLimits(request_limit=8, tool_calls_limit=10)
 
 SCREENER_INSTRUCTIONS = """\
@@ -29,9 +29,10 @@ filings, public REIT earnings commentary, CMBS special servicing notices, proper
 utility interconnection queues, and local labor/economic releases.
 
 Workflow:
-1. Run targeted public web searches via `search_public_web` to test the deal's supply pipeline,
-   demand/tenant health, municipal/regulatory friction, capital-markets/debt distress, and public
-   REIT comps in the target submarket.
+1. Issue a single parallel batch of 2-4 targeted `search_public_web` calls to test the deal's
+   supply pipeline, demand/tenant health, municipal/regulatory friction, capital-markets/debt
+   distress, and public REIT comps in the target submarket. Avoid extra follow-up search rounds
+   unless a critical gap remains.
 2. If the user supplies explicit public URLs, call `extract_public_urls` on them to inspect
    primary-source text directly.
 3. Synthesize a rigorous, skeptical red-team `ScreenerReport`:

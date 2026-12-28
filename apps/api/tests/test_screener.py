@@ -630,6 +630,49 @@ async def test_screen_sse_emits_error_event_on_agent_failure(
         assert "RuntimeError" in (failed_runs[0].error_message or "")
 
 
+async def test_screen_sse_emits_timeout_error_event(
+    db_session: AsyncSession,
+    db_session_factory: async_sessionmaker[AsyncSession],
+    test_settings: Settings,
+) -> None:
+    """Verify POST /api/screen emits a dedicated screener_timeout SSE error on TimeoutError."""
+
+    def _timing_out_model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        raise TimeoutError("Simulated synthesis timeout")
+
+    app = create_app(enable_telemetry=False)
+    use_postgres = os.environ.get("SHADOWBOOK_INTEGRATION_DB") == "1"
+
+    async def _override_db() -> AsyncIterator[AsyncSession]:
+        yield db_session
+
+    app.dependency_overrides[get_db] = _override_db
+    app.dependency_overrides[get_settings] = lambda: test_settings
+    app.dependency_overrides[get_screener_model] = lambda: FunctionModel(_timing_out_model)
+    app.dependency_overrides[get_accounting_session_factory] = lambda: (
+        db_session_factory if use_postgres else None
+    )
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        unlock = await client.post("/api/auth/unlock", json={"access_code": "test-secret-code"})
+        assert unlock.status_code == 200
+
+        res = await client.post(
+            "/api/screen",
+            json={
+                "deal_prompt": "Simulated timeout check in Charlotte, NC",
+                "asset_class": "Multifamily",
+            },
+        )
+        assert res.status_code == 200
+        events = _parse_sse_events(res.text)
+        error_events = [data for name, data in events if name == "error"]
+        assert len(error_events) == 1
+        assert error_events[0]["code"] == "screener_timeout"
+        assert "timed out" in error_events[0]["message"].lower()
+
+
 async def test_seed_showcase_idempotency(
     db_session: AsyncSession,
     api_client: httpx.AsyncClient,
