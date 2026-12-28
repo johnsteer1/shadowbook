@@ -1,13 +1,27 @@
 "use client";
 
+import {
+  PRESET_EXAMPLES,
+  type RecentScreenItem,
+  type ScreenerReport,
+  type StreamPhase,
+  formatScreenerTimestamp,
+  sanitizeExternalUrl,
+  useScreener,
+} from "@/components/screener-provider";
+import {
+  type PromoteTwinInitialValues,
+  PromoteTwinModal,
+} from "@/components/twins/promote-twin-modal";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { type ApiSchemas, apiClient } from "@/lib/api/client";
+import { apiClient } from "@/lib/api/client";
 import { cn } from "@/lib/utils";
 import {
   AlertTriangle,
+  Building2,
   CheckCircle2,
   Clock,
   ExternalLink,
@@ -22,25 +36,12 @@ import {
   Square,
   Target,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
-
-type ScreenerReport = ApiSchemas["ScreenerReport"];
-type PublicCitation = ApiSchemas["PublicCitation"];
-type RecentScreenItem = ApiSchemas["RecentScreenItem"];
+import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 export type InitialRecentScreensResult =
   | { ok: true; items: RecentScreenItem[] }
   | { ok: false; errorMessage: string };
-
-type StreamPhase = "idle" | "initializing" | "searching" | "synthesizing" | "complete" | "error";
-
-interface RunTelemetry {
-  agentRunId: string;
-  latencyMs: number;
-  estimatedCostUsd: number;
-  inputTokens?: number;
-  outputTokens?: number;
-}
 
 const ASSET_CLASSES = [
   "Multifamily",
@@ -52,53 +53,12 @@ const ASSET_CLASSES = [
   "Hospitality",
 ] as const;
 
-const PRESET_EXAMPLES = [
-  {
-    label: "Austin Industrial",
-    deal_prompt:
-      "North Tech Corridor 420,000 SF Class-A speculative industrial logistics facility near Round Rock, TX",
-    asset_class: "Industrial",
-    market: "Austin, TX",
-    thesis_angle:
-      "Test whether new municipal warehouse permits and regional bulk-industrial completions threaten submarket absorption and asking rents.",
-  },
-  {
-    label: "NoVA Data Center",
-    deal_prompt: "Loudoun County 48 MW hyperscale data center development campus in Ashburn, VA",
-    asset_class: "Data Center",
-    market: "Northern Virginia",
-    thesis_angle:
-      "Red-team utility substation interconnection queues, Dominion Energy transmission delays, and county zoning restrictions.",
-  },
-  {
-    label: "Sunbelt Multifamily",
-    deal_prompt: "South End Charlotte 310-unit Class-A transit-oriented multifamily acquisition",
-    asset_class: "Multifamily",
-    market: "Charlotte, NC",
-    thesis_angle:
-      "Evaluate 2025-2026 Class-A apartment delivery wave, concession trends reported by public REITs (AVB/MAA), and property tax reassessment risk.",
-  },
-] as const;
-
 const PHASE_STEPS: { key: StreamPhase; label: string }[] = [
   { key: "initializing", label: "Initialize" },
   { key: "searching", label: "Public Search" },
   { key: "synthesizing", label: "Synthesize" },
   { key: "complete", label: "Complete" },
 ];
-
-function sanitizeExternalUrl(rawUrl: string | null | undefined): string | null {
-  if (!rawUrl) return null;
-  try {
-    const parsed = new URL(rawUrl.trim());
-    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-      return parsed.toString();
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
 
 function extractHostname(url: string): string {
   try {
@@ -130,60 +90,42 @@ function phaseIndex(phase: StreamPhase): number {
   return -1;
 }
 
-function parseSseBlock(block: string): { event: string; data: string } | null {
-  let eventName = "message";
-  const dataLines: string[] = [];
-
-  for (const rawLine of block.split("\n")) {
-    if (!rawLine || rawLine.startsWith(":")) continue;
-    if (rawLine.startsWith("event:")) {
-      eventName = rawLine.slice(6).trim();
-    } else if (rawLine.startsWith("data:")) {
-      dataLines.push(rawLine.slice(5).trimStart());
-    }
-  }
-
-  if (dataLines.length === 0) return null;
-  return { event: eventName, data: dataLines.join("\n") };
-}
-
-function formatTimestamp(iso: string): string {
-  try {
-    return new Intl.DateTimeFormat("en-US", {
-      month: "short",
-      day: "numeric",
-      hour: "numeric",
-      minute: "2-digit",
-      timeZone: "UTC",
-      timeZoneName: "short",
-    }).format(new Date(iso));
-  } catch {
-    return iso;
-  }
-}
+const formatTimestamp = formatScreenerTimestamp;
 
 export function ScreenerWorkspace({
   initialRecent,
 }: {
   initialRecent: InitialRecentScreensResult;
 }) {
-  // Form inputs (100% public text & URLs only — zero file inputs)
-  const [dealPrompt, setDealPrompt] = useState("");
-  const [assetClass, setAssetClass] = useState<string>("Industrial");
-  const [market, setMarket] = useState("");
-  const [thesisAngle, setThesisAngle] = useState("");
-  const [publicUrlsText, setPublicUrlsText] = useState("");
+  const router = useRouter();
+  const {
+    dealPrompt,
+    setDealPrompt,
+    assetClass,
+    setAssetClass,
+    market,
+    setMarket,
+    thesisAngle,
+    setThesisAngle,
+    publicUrlsText,
+    setPublicUrlsText,
+    isStreaming,
+    phase,
+    phaseMessage,
+    authRequired,
+    streamError,
+    citations,
+    report,
+    telemetry,
+    viewingRecentId,
+    recentRefreshVersion,
+    applyPreset,
+    inspectRecent,
+    cancelScreen,
+    startScreen,
+  } = useScreener();
 
-  // Live SSE streaming state
-  const [isStreaming, setIsStreaming] = useState(false);
-  const [phase, setPhase] = useState<StreamPhase>("idle");
-  const [phaseMessage, setPhaseMessage] = useState<string>("");
-  const [authRequired, setAuthRequired] = useState(false);
-  const [streamError, setStreamError] = useState<string | null>(null);
-  const [citations, setCitations] = useState<PublicCitation[]>([]);
-  const [report, setReport] = useState<ScreenerReport | null>(null);
-  const [telemetry, setTelemetry] = useState<RunTelemetry | null>(null);
-  const [viewingRecentId, setViewingRecentId] = useState<string | null>(null);
+  const [promoteOpen, setPromoteOpen] = useState(false);
 
   // Recent public screens state (distinguishing API error from empty data)
   const [recentItems, setRecentItems] = useState<RecentScreenItem[]>(
@@ -193,14 +135,6 @@ export function ScreenerWorkspace({
     initialRecent.ok ? null : initialRecent.errorMessage,
   );
   const [loadingRecent, setLoadingRecent] = useState(false);
-
-  const abortControllerRef = useRef<AbortController | null>(null);
-
-  useEffect(() => {
-    return () => {
-      abortControllerRef.current?.abort();
-    };
-  }, []);
 
   const refreshRecentScreens = useCallback(async () => {
     setLoadingRecent(true);
@@ -221,253 +155,53 @@ export function ScreenerWorkspace({
     }
   }, []);
 
-  function applyPreset(preset: (typeof PRESET_EXAMPLES)[number]) {
-    setDealPrompt(preset.deal_prompt);
-    setAssetClass(preset.asset_class);
-    setMarket(preset.market);
-    setThesisAngle(preset.thesis_angle);
-    setStreamError(null);
-    setAuthRequired(false);
-  }
+  const lastSeenRefreshVersion = useRef(recentRefreshVersion);
+  useEffect(() => {
+    if (recentRefreshVersion > lastSeenRefreshVersion.current) {
+      lastSeenRefreshVersion.current = recentRefreshVersion;
+      void refreshRecentScreens();
+    }
+  }, [recentRefreshVersion, refreshRecentScreens]);
+
+  const promoteInitialValues = useMemo<PromoteTwinInitialValues | undefined>(() => {
+    if (!report) return undefined;
+    const firstHyp = report.proposed_hypotheses?.[0];
+    const firstMonitor = report.suggested_monitors?.[0];
+    const freq = firstMonitor?.frequency;
+    const validFreq =
+      freq === "1h" || freq === "6h" || freq === "1d" || freq === "1w" ? freq : "1d";
+    const urls = (report.public_citations ?? [])
+      .map((c) => sanitizeExternalUrl(c.url))
+      .filter((u): u is string => u !== null);
+
+    return {
+      name: report.deal_name,
+      assetClass: report.asset_class,
+      market: report.market,
+      submarket: report.submarket ?? undefined,
+      thesisSummary: report.thesis_summary,
+      sourceUrls: urls,
+      hypTitle: firstHyp?.title,
+      hypCategory: firstHyp?.category,
+      hypInitialPct: firstHyp ? Math.round(firstHyp.initial_prob * 100) : undefined,
+      hypThresholdPct: firstHyp ? Math.round(firstHyp.breach_threshold * 100) : undefined,
+      hypDirection: firstHyp?.direction,
+      monitorQuery: firstMonitor?.query,
+      monitorFrequency: validFreq,
+    };
+  }, [report]);
 
   function handleInspectRecent(item: RecentScreenItem) {
-    if (!item.report) return;
-    abortControllerRef.current?.abort();
-    abortControllerRef.current = null;
-    setIsStreaming(false);
-    setAuthRequired(false);
-    setStreamError(null);
-    setViewingRecentId(item.id);
-    setReport(item.report);
-    setCitations(item.report.public_citations ?? []);
-    setPhase("complete");
-    setPhaseMessage(`Loaded saved public screen from ${formatTimestamp(item.started_at)}.`);
-    setTelemetry({
-      agentRunId: item.id,
-      latencyMs: item.latency_ms,
-      estimatedCostUsd: item.estimated_cost_usd,
-      inputTokens: item.input_tokens,
-      outputTokens: item.output_tokens,
-    });
+    inspectRecent(item);
   }
 
   function handleCancelStream() {
-    abortControllerRef.current?.abort();
-    abortControllerRef.current = null;
-    setIsStreaming(false);
-    setPhase("idle");
-    setPhaseMessage("Screening cancelled.");
-  }
-
-  function handleSseEvent(eventName: string, rawData: string) {
-    let parsed: Record<string, unknown>;
-    try {
-      parsed = JSON.parse(rawData) as Record<string, unknown>;
-    } catch {
-      return;
-    }
-
-    if (eventName === "phase") {
-      const nextPhase = String(parsed.phase || "searching");
-      if (
-        nextPhase === "initializing" ||
-        nextPhase === "searching" ||
-        nextPhase === "synthesizing"
-      ) {
-        setPhase(nextPhase);
-      }
-      setPhaseMessage(String(parsed.message || ""));
-      return;
-    }
-
-    if (eventName === "citation") {
-      const url = String(parsed.url || "").trim();
-      if (!url) return;
-      const item: PublicCitation = {
-        title: String(parsed.title || url),
-        url,
-        excerpt: String(parsed.excerpt || ""),
-      };
-      setCitations((prev) => (prev.some((c) => c.url === url) ? prev : [...prev, item]));
-      return;
-    }
-
-    if (eventName === "report") {
-      const reportPayload = parsed.report as ScreenerReport | undefined;
-      if (reportPayload) {
-        setReport(reportPayload);
-      }
-      return;
-    }
-
-    if (eventName === "done") {
-      setPhase("complete");
-      setPhaseMessage("Public red-team screen completed and archived.");
-      setTelemetry({
-        agentRunId: String(parsed.agent_run_id || ""),
-        latencyMs: Number(parsed.latency_ms || 0),
-        estimatedCostUsd: Number(parsed.estimated_cost_usd || 0),
-        inputTokens: typeof parsed.input_tokens === "number" ? parsed.input_tokens : undefined,
-        outputTokens: typeof parsed.output_tokens === "number" ? parsed.output_tokens : undefined,
-      });
-      return;
-    }
-
-    if (eventName === "error") {
-      setPhase("error");
-      setStreamError(String(parsed.message || "Public screening failed."));
-    }
+    cancelScreen();
   }
 
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
-    const cleanedPrompt = dealPrompt.trim();
-    if (cleanedPrompt.length < 3) {
-      setStreamError("Enter a property, company, or market description (at least 3 characters).");
-      return;
-    }
-
-    const parsedUrls = publicUrlsText
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter(Boolean);
-
-    for (const url of parsedUrls) {
-      if (!sanitizeExternalUrl(url)) {
-        setStreamError(`Invalid public URL: ${url}. URLs must start with http:// or https://.`);
-        return;
-      }
-    }
-
-    abortControllerRef.current?.abort();
-    const controller = new AbortController();
-    abortControllerRef.current = controller;
-
-    setIsStreaming(true);
-    setAuthRequired(false);
-    setStreamError(null);
-    setViewingRecentId(null);
-    setReport(null);
-    setCitations([]);
-    setTelemetry(null);
-    setPhase("initializing");
-    setPhaseMessage("Connecting to Shadowbook public screener...");
-
-    const payload: ApiSchemas["ScreenerRequest"] = {
-      deal_prompt: cleanedPrompt,
-      asset_class: assetClass,
-      market: market.trim() || null,
-      thesis_angle: thesisAngle.trim() || null,
-      public_urls: parsedUrls.slice(0, 10),
-    };
-
-    let completedSuccessfully = false;
-    let receivedErrorEvent = false;
-    try {
-      const response = await fetch("/api/screen", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "text/event-stream",
-        },
-        credentials: "include",
-        body: JSON.stringify(payload),
-        signal: controller.signal,
-      });
-
-      if (controller.signal.aborted) {
-        return;
-      }
-
-      if (response.status === 401) {
-        setAuthRequired(true);
-        setPhase("idle");
-        setPhaseMessage("");
-        return;
-      }
-
-      if (!response.ok) {
-        let detail = `Screening request failed (HTTP ${response.status}).`;
-        try {
-          const errBody = (await response.json()) as { detail?: unknown };
-          if (typeof errBody.detail === "string") {
-            detail = errBody.detail;
-          }
-        } catch {
-          // Use default status error message
-        }
-        setPhase("error");
-        setStreamError(detail);
-        return;
-      }
-
-      if (!response.body) {
-        setPhase("error");
-        setStreamError("Streaming response body was empty.");
-        return;
-      }
-
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (controller.signal.aborted) {
-          return;
-        }
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        buffer = buffer.replace(/\r\n/g, "\n");
-        const blocks = buffer.split("\n\n");
-        buffer = blocks.pop() ?? "";
-        for (const block of blocks) {
-          const parsed = parseSseBlock(block);
-          if (parsed) {
-            if (parsed.event === "done") completedSuccessfully = true;
-            if (parsed.event === "error") receivedErrorEvent = true;
-            handleSseEvent(parsed.event, parsed.data);
-          }
-        }
-      }
-
-      buffer += decoder.decode();
-      buffer = buffer.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-      for (const block of buffer.split("\n\n")) {
-        const trailing = block.trim();
-        if (!trailing) continue;
-        const parsed = parseSseBlock(trailing);
-        if (parsed) {
-          if (parsed.event === "done") completedSuccessfully = true;
-          if (parsed.event === "error") receivedErrorEvent = true;
-          handleSseEvent(parsed.event, parsed.data);
-        }
-      }
-
-      if (controller.signal.aborted) {
-        return;
-      }
-
-      if (!completedSuccessfully && !receivedErrorEvent) {
-        setPhase("error");
-        setStreamError("Screening stream ended unexpectedly before completing. Please retry.");
-      }
-    } catch (err) {
-      if (controller.signal.aborted || (err instanceof DOMException && err.name === "AbortError")) {
-        return;
-      }
-      setPhase("error");
-      setStreamError("Network error while streaming public screen. Please retry.");
-    } finally {
-      if (abortControllerRef.current === controller) {
-        abortControllerRef.current = null;
-        setIsStreaming(false);
-      }
-    }
-
-    if (completedSuccessfully && !controller.signal.aborted) {
-      await refreshRecentScreens();
-    }
+    await startScreen();
   }
 
   const activeStepIdx = phaseIndex(phase);
@@ -837,7 +571,7 @@ export function ScreenerWorkspace({
                     <CardTitle className="text-xl">{report.deal_name}</CardTitle>
                   </div>
 
-                  <div className="flex items-center gap-3">
+                  <div className="flex flex-wrap items-center gap-3">
                     <div className="text-right">
                       <p className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
                         Conviction
@@ -853,6 +587,15 @@ export function ScreenerWorkspace({
                     >
                       {report.verdict}
                     </Badge>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setPromoteOpen(true)}
+                    >
+                      <Building2 className="h-3.5 w-3.5" />
+                      Promote to Twin
+                    </Button>
                   </div>
                 </div>
               </CardHeader>
@@ -1075,6 +818,16 @@ export function ScreenerWorkspace({
           </Card>
         ) : null}
       </div>
+
+      <PromoteTwinModal
+        open={promoteOpen}
+        onClose={() => setPromoteOpen(false)}
+        initialValues={promoteInitialValues}
+        onPromoted={(twin) => {
+          setPromoteOpen(false);
+          router.push(`/twins/${twin.slug}`);
+        }}
+      />
     </div>
   );
 }

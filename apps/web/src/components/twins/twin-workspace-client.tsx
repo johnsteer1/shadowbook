@@ -314,10 +314,10 @@ export function TwinWorkspaceClient({ initialTwin }: TwinWorkspaceClientProps) {
                 href={url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 rounded-md border border-border bg-muted/40 px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:border-zinc-400 hover:bg-muted"
+                className="inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-md border border-border bg-muted/40 px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:border-zinc-400 hover:bg-muted"
               >
-                <ExternalLink className="h-3 w-3 text-muted-foreground" />
-                <span className="max-w-xs truncate">{url}</span>
+                <ExternalLink className="h-3 w-3 shrink-0 text-muted-foreground" />
+                <span className="min-w-0 max-w-[260px] truncate sm:max-w-xs">{url}</span>
               </a>
             ))}
           </CardContent>
@@ -326,7 +326,7 @@ export function TwinWorkspaceClient({ initialTwin }: TwinWorkspaceClientProps) {
 
       {/* Institutional 2-Column Workspace Grid */}
       <div className="grid gap-6 xl:grid-cols-12">
-        <div className="space-y-6 xl:col-span-7">
+        <div className="min-w-0 space-y-6 xl:col-span-7">
           <HypothesisGaugeList
             hypotheses={hypotheses}
             selectedHypothesisId={selectedHypothesisId}
@@ -339,7 +339,7 @@ export function TwinWorkspaceClient({ initialTwin }: TwinWorkspaceClientProps) {
           />
         </div>
 
-        <div className="space-y-6 xl:col-span-5">
+        <div className="min-w-0 space-y-6 xl:col-span-5">
           <EventTimeline events={events} />
           <MonitorsPanel monitors={monitors} />
         </div>

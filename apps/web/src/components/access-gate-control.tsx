@@ -14,6 +14,27 @@ export function AccessGateControl() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const accessChanged = useRef(false);
+  const popoverRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setOpen(false);
+      }
+    }
+    function handleMouseDown(event: MouseEvent) {
+      if (popoverRef.current && !popoverRef.current.contains(event.target as Node)) {
+        setOpen(false);
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("mousedown", handleMouseDown);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("mousedown", handleMouseDown);
+    };
+  }, [open]);
 
   useEffect(() => {
     let active = true;
@@ -96,13 +117,17 @@ export function AccessGateControl() {
   }
 
   return (
-    <div className="relative">
+    <div ref={popoverRef} className="relative">
       <Button variant="outline" size="sm" onClick={() => setOpen((prev) => !prev)}>
         <Lock className="h-3.5 w-3.5" />
         Unlock Paid Triggers
       </Button>
       {open ? (
-        <div className="absolute right-0 top-11 z-50 w-72 rounded-lg border border-border bg-card p-4 shadow-lg">
+        <dialog
+          open
+          aria-label="Operator Access Code"
+          className="absolute left-auto right-0 top-11 z-50 m-0 w-72 rounded-lg border border-border bg-card p-4 text-card-foreground shadow-lg"
+        >
           <p className="text-xs font-medium text-foreground">Operator Access Code</p>
           <p className="mt-1 text-xs text-muted-foreground">
             Read-only showcase pages are open. Enter the access code to run live screening or deep
@@ -126,7 +151,7 @@ export function AccessGateControl() {
               </Button>
             </div>
           </form>
-        </div>
+        </dialog>
       ) : null}
     </div>
   );

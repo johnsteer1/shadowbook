@@ -28,10 +28,27 @@ const FREQUENCY_OPTIONS = [
 
 type MonitorFrequency = (typeof FREQUENCY_OPTIONS)[number]["value"];
 
+export interface PromoteTwinInitialValues {
+  name?: string;
+  assetClass?: string;
+  market?: string;
+  submarket?: string;
+  thesisSummary?: string;
+  sourceUrls?: string[];
+  hypTitle?: string;
+  hypCategory?: string;
+  hypInitialPct?: number;
+  hypThresholdPct?: number;
+  hypDirection?: "below" | "above";
+  monitorQuery?: string;
+  monitorFrequency?: MonitorFrequency;
+}
+
 interface PromoteTwinModalProps {
   open: boolean;
   onClose: () => void;
   onPromoted: (twin: ApiSchemas["TwinDetailResponse"]) => void;
+  initialValues?: PromoteTwinInitialValues;
 }
 
 function extractApiErrorDetail(error: unknown): string | null {
@@ -51,7 +68,12 @@ function extractApiErrorDetail(error: unknown): string | null {
   return null;
 }
 
-export function PromoteTwinModal({ open, onClose, onPromoted }: PromoteTwinModalProps) {
+export function PromoteTwinModal({
+  open,
+  onClose,
+  onPromoted,
+  initialValues,
+}: PromoteTwinModalProps) {
   const [name, setName] = useState("");
   const [assetClass, setAssetClass] = useState<string>("Industrial");
   const [market, setMarket] = useState("");
@@ -74,6 +96,31 @@ export function PromoteTwinModal({ open, onClose, onPromoted }: PromoteTwinModal
   const submittingRef = useRef(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isAuthLocked, setIsAuthLocked] = useState(false);
+
+  useEffect(() => {
+    if (!open || !initialValues) return;
+    if (initialValues.name) setName(initialValues.name);
+    if (initialValues.assetClass) setAssetClass(initialValues.assetClass);
+    if (initialValues.market) setMarket(initialValues.market);
+    if (initialValues.submarket) setSubmarket(initialValues.submarket);
+    if (initialValues.thesisSummary) setThesisSummary(initialValues.thesisSummary);
+    if (initialValues.sourceUrls && initialValues.sourceUrls.length > 0) {
+      setSourceUrlsText(initialValues.sourceUrls.slice(0, 10).join("\n"));
+    }
+    if (initialValues.hypTitle) setHypTitle(initialValues.hypTitle);
+    if (initialValues.hypCategory) setHypCategory(initialValues.hypCategory);
+    if (typeof initialValues.hypInitialPct === "number") {
+      setHypInitialPct(String(Math.round(initialValues.hypInitialPct)));
+    }
+    if (typeof initialValues.hypThresholdPct === "number") {
+      setHypThresholdPct(String(Math.round(initialValues.hypThresholdPct)));
+    }
+    if (initialValues.hypDirection) setHypDirection(initialValues.hypDirection);
+    if (initialValues.monitorQuery) setMonitorQuery(initialValues.monitorQuery);
+    if (initialValues.monitorFrequency) setMonitorFrequency(initialValues.monitorFrequency);
+    setErrorMessage(null);
+    setIsAuthLocked(false);
+  }, [open, initialValues]);
 
   useEffect(() => {
     if (!open) return;
