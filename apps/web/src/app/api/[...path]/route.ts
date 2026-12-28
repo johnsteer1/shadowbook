@@ -4,18 +4,32 @@ import type { NextRequest } from "next/server";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-const HOP_BY_HOP_HEADERS = new Set([
+const FIXED_HOP_BY_HOP_HEADERS = [
   "connection",
   "keep-alive",
   "proxy-authenticate",
   "proxy-authorization",
   "te",
-  "trailers",
+  "trailer",
   "transfer-encoding",
   "upgrade",
   "host",
   "content-length",
-]);
+];
+
+function buildHopByHopExclusionSet(headers: Headers): Set<string> {
+  const excluded = new Set<string>(FIXED_HOP_BY_HOP_HEADERS);
+  const connectionHeader = headers.get("connection");
+  if (connectionHeader) {
+    for (const token of connectionHeader.split(",")) {
+      const normalized = token.trim().toLowerCase();
+      if (normalized) {
+        excluded.add(normalized);
+      }
+    }
+  }
+  return excluded;
+}
 
 function getUpstreamBaseUrl(): string {
   return getServerApiBaseUrl().replace(/\/$/, "");
@@ -29,9 +43,10 @@ async function proxyRequest(
   const search = request.nextUrl.search || "";
   const upstreamUrl = `${getUpstreamBaseUrl()}/api/${path.join("/")}${search}`;
 
+  const reqExcluded = buildHopByHopExclusionSet(request.headers);
   const headers = new Headers();
   request.headers.forEach((value, key) => {
-    if (!HOP_BY_HOP_HEADERS.has(key.toLowerCase())) {
+    if (!reqExcluded.has(key.toLowerCase())) {
       headers.set(key, value);
     }
   });
@@ -52,10 +67,11 @@ async function proxyRequest(
     return Response.json({ detail: "Upstream Shadowbook API is unreachable." }, { status: 502 });
   }
 
+  const resExcluded = buildHopByHopExclusionSet(upstream.headers);
   const responseHeaders = new Headers();
   upstream.headers.forEach((value, key) => {
     const lower = key.toLowerCase();
-    if (!HOP_BY_HOP_HEADERS.has(lower) && lower !== "set-cookie") {
+    if (!resExcluded.has(lower) && lower !== "set-cookie") {
       responseHeaders.set(key, value);
     }
   });

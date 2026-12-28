@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ssl
 from functools import lru_cache
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -54,6 +55,49 @@ class Settings(BaseSettings):
         return self.environment.lower() == "production"
 
 
+def _build_ssl_connect_arg(
+    sslmode: str | None,
+    *,
+    sslrootcert: str | None,
+    sslcert: str | None,
+    sslkey: str | None,
+) -> object | None:
+    """Translate libpq SSL parameters into an asyncpg-compatible `ssl` connect arg."""
+    mode = sslmode.lower() if sslmode else None
+    has_cert_params = any([sslrootcert, sslcert, sslkey])
+
+    if not has_cert_params:
+        if mode is None:
+            return None
+        if mode == "disable":
+            return False
+        if mode in {"allow", "prefer", "require", "verify-ca", "verify-full"}:
+            return mode
+        return mode
+
+    if mode == "disable":
+        return False
+
+    ctx = ssl.create_default_context(
+        purpose=ssl.Purpose.SERVER_AUTH,
+        cafile=sslrootcert,
+    )
+    if mode == "verify-full":
+        ctx.check_hostname = True
+        ctx.verify_mode = ssl.CERT_REQUIRED
+    elif mode == "verify-ca":
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_REQUIRED
+    else:
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+
+    if sslcert:
+        ctx.load_cert_chain(certfile=sslcert, keyfile=sslkey)
+
+    return ctx
+
+
 def normalize_async_database_url(database_url: str) -> tuple[str, dict[str, Any]]:
     """Convert Postgres URLs (including Neon) into asyncpg-compatible URL and connect_args."""
     if database_url.startswith("sqlite"):
@@ -70,18 +114,35 @@ def normalize_async_database_url(database_url: str) -> tuple[str, dict[str, Any]
     connect_args: dict[str, Any] = {}
     filtered_pairs: list[tuple[str, str]] = []
 
+    sslmode: str | None = None
+    sslrootcert: str | None = None
+    sslcert: str | None = None
+    sslkey: str | None = None
+
     for key, value in query_pairs:
         lower_key = key.lower()
         if lower_key == "sslmode":
-            if value.lower() in {"require", "verify-ca", "verify-full", "prefer"}:
-                connect_args["ssl"] = "require"
-            elif value.lower() == "disable":
-                connect_args["ssl"] = False
+            sslmode = value
+        elif lower_key == "sslrootcert":
+            sslrootcert = value
+        elif lower_key == "sslcert":
+            sslcert = value
+        elif lower_key == "sslkey":
+            sslkey = value
         elif lower_key == "channel_binding":
             # asyncpg does not accept channel_binding as a URL query parameter.
             continue
         else:
             filtered_pairs.append((key, value))
+
+    ssl_arg = _build_ssl_connect_arg(
+        sslmode,
+        sslrootcert=sslrootcert,
+        sslcert=sslcert,
+        sslkey=sslkey,
+    )
+    if ssl_arg is not None:
+        connect_args["ssl"] = ssl_arg
 
     cleaned_url = urlunsplit(
         (

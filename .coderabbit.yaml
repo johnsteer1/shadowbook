@@ -7,6 +7,11 @@ reviews:
   poem: false
   review_status: true
   collapse_walkthrough: false
+  path_filters:
+    - "!**/uv.lock"
+    - "!**/pnpm-lock.yaml"
+    - "!apps/api/openapi.json"
+    - "!apps/web/src/lib/api/schema.d.ts"
   auto_review:
     enabled: true
     drafts: false

@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import ssl
+from types import SimpleNamespace
+from typing import cast
+
 import httpx
 import pytest
 import respx
@@ -10,10 +14,11 @@ from pydantic_ai import Agent
 from pydantic_ai.models.test import TestModel
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.requests import Request
 
 from shadowbook.agents.base import deserialize_messages, record_agent_run, serialize_messages
 from shadowbook.agents.deps import ShadowDeps
-from shadowbook.config import Settings
+from shadowbook.config import Settings, normalize_async_database_url
 from shadowbook.db.base import Base
 from shadowbook.db.models import (
     AgentRun,
@@ -23,7 +28,12 @@ from shadowbook.db.models import (
     HypothesisHistory,
     Twin,
 )
-from shadowbook.parallel.client import ParallelClient, SpendCapExceededError
+from shadowbook.parallel.client import (
+    AccountingUnavailableError,
+    ParallelClient,
+    SpendCapExceededError,
+)
+from shadowbook.telemetry import _redact_sensitive_attributes
 
 
 def test_eleven_tables_registered() -> None:
@@ -42,6 +52,47 @@ def test_eleven_tables_registered() -> None:
         "subscriptions",
     }
     assert set(Base.metadata.tables.keys()) == expected
+
+
+def test_normalize_async_database_url_preserves_ssl_modes() -> None:
+    """Preserve verify-full / prefer sslmodes and translate sslrootcert to SSLContext."""
+    cleaned, args = normalize_async_database_url(
+        "postgresql://user:pass@db.example.com/app?sslmode=verify-full&channel_binding=require"
+    )
+    assert cleaned == "postgresql+asyncpg://user:pass@db.example.com/app"
+    assert args["ssl"] == "verify-full"
+
+    cleaned_prefer, args_prefer = normalize_async_database_url(
+        "postgresql://user:pass@db.example.com/app?sslmode=prefer"
+    )
+    assert cleaned_prefer == "postgresql+asyncpg://user:pass@db.example.com/app"
+    assert args_prefer["ssl"] == "prefer"
+
+    cleaned_ca, args_ca = normalize_async_database_url(
+        "postgresql://user:pass@db.example.com/app?sslmode=verify-full&sslrootcert="
+    )
+    assert "sslrootcert" not in cleaned_ca
+    assert args_ca["ssl"] == "verify-full"
+
+    # Build SSLContext cleanly when sslcert/sslrootcert is supplied with default CA paths
+    default_paths = ssl.get_default_verify_paths()
+    if default_paths.cafile:
+        cleaned_ctx, args_ctx = normalize_async_database_url(
+            f"postgresql://user:pass@db.example.com/app?sslmode=verify-full&sslrootcert={default_paths.cafile}"
+        )
+        assert "sslrootcert" not in cleaned_ctx
+        assert isinstance(args_ctx["ssl"], ssl.SSLContext)
+        assert args_ctx["ssl"].check_hostname is True
+        assert args_ctx["ssl"].verify_mode == ssl.CERT_REQUIRED
+
+
+def test_telemetry_redacts_unlock_payload() -> None:
+    """Ensure /api/auth/unlock payload is stripped before Logfire span export."""
+    fake_req = cast(Request, SimpleNamespace(url=SimpleNamespace(path="/api/auth/unlock")))
+    attrs = {"values": {"payload": {"access_code": "super-secret"}, "other": 1}, "errors": []}
+    redacted = _redact_sensitive_attributes(fake_req, attrs)
+    assert "payload" not in redacted["values"]
+    assert redacted["values"]["other"] == 1
 
 
 async def test_health_endpoints(api_client: httpx.AsyncClient) -> None:
@@ -145,11 +196,23 @@ async def test_twins_read_routes(
 
 
 @respx.mock
-async def test_parallel_client_logs_usage_and_enforces_spend_cap(
+async def test_parallel_client_accounting_guards_and_failures(
     db_session: AsyncSession,
     test_settings: Settings,
 ) -> None:
-    """ParallelClient calls /v1/search, logs ApiUsageLedger, and blocks when cap hit."""
+    """ParallelClient requires accounting storage, records transport failures, and enforces cap."""
+    # 1. Rejects paid calls when no accounting DB is supplied
+    no_db_client = ParallelClient(settings=test_settings)
+    try:
+        with pytest.raises(AccountingUnavailableError):
+            await no_db_client.search(
+                objective="No DB test",
+                search_queries=["Austin permits"],
+            )
+    finally:
+        await no_db_client.aclose()
+
+    # 2. Successful search logs usage
     respx.post("https://api.parallel.ai/v1/search").mock(
         return_value=httpx.Response(
             200,
@@ -165,7 +228,6 @@ async def test_parallel_client_logs_usage_and_enforces_spend_cap(
             },
         )
     )
-
     client = ParallelClient(settings=test_settings, db=db_session)
     try:
         res = await client.search(
@@ -175,15 +237,49 @@ async def test_parallel_client_logs_usage_and_enforces_spend_cap(
         )
         assert res.search_id == "search_test_123"
         assert len(res.results) == 1
-
-        count = await db_session.scalar(
-            select(func.count(ApiUsageLedger.id)).where(ApiUsageLedger.service == "parallel")
-        )
-        assert count == 1
     finally:
         await client.aclose()
 
-    # Enforce spend cap when cap is tiny
+    # 3. Extract caps URL list at 20 BEFORE pricing & payload
+    respx.post("https://api.parallel.ai/v1/extract").mock(
+        return_value=httpx.Response(200, json={"extract_id": "ex_1", "results": [], "errors": []})
+    )
+    extract_settings = test_settings.model_copy(update={"parallel_daily_spend_cap_usd": 0.11})
+    ext_client = ParallelClient(settings=extract_settings, db=db_session)
+    try:
+        urls_21 = [f"https://example.org/p/{i}" for i in range(21)]
+        await ext_client.extract(urls=urls_21, objective="Extract filings", mode="fast")
+    finally:
+        await ext_client.aclose()
+
+    # 4. Transport failure still records reserved ledger row
+    respx.post("https://api.parallel.ai/v1/search").mock(
+        side_effect=httpx.ConnectTimeout("timeout")
+    )
+    fail_client = ParallelClient(settings=test_settings, db=db_session)
+    try:
+        with pytest.raises(httpx.ConnectTimeout):
+            await fail_client.search(objective="Timeout test", search_queries=["timeout"])
+    finally:
+        await fail_client.aclose()
+
+    count = await db_session.scalar(
+        select(func.count(ApiUsageLedger.id)).where(ApiUsageLedger.service == "parallel")
+    )
+    assert count == 3
+
+    # 5. Monitor type validation
+    mon_client = ParallelClient(settings=test_settings, db=db_session)
+    try:
+        with pytest.raises(ValueError, match="task_run_id"):
+            await mon_client.create_monitor(
+                webhook_url="https://example.org/hook",
+                monitor_type="snapshot",
+            )
+    finally:
+        await mon_client.aclose()
+
+    # 6. Spend cap enforcement
     capped_settings = test_settings.model_copy(update={"parallel_daily_spend_cap_usd": 0.001})
     capped_client = ParallelClient(settings=capped_settings, db=db_session)
     try:

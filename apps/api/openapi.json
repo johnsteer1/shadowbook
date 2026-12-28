@@ -754,7 +754,7 @@
     },
     "/api/health": {
       "get": {
-        "description": "Report service and database connectivity status.",
+        "description": "Report service and database connectivity status (503 when DB unreachable).",
         "operationId": "getHealth",
         "responses": {
           "200": {

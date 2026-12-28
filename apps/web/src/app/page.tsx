@@ -1,23 +1,30 @@
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { type ApiSchemas, createServerApiClient } from "@/lib/api/client";
-import { ArrowUpRight, Building2, ShieldAlert } from "lucide-react";
+import { AlertTriangle, ArrowUpRight, Building2, ShieldAlert } from "lucide-react";
 import Link from "next/link";
 
 export const dynamic = "force-dynamic";
 
-async function loadTwins(): Promise<ApiSchemas["TwinSummary"][]> {
+type TwinsLoadResult =
+  | { ok: true; items: ApiSchemas["TwinSummary"][] }
+  | { ok: false; errorMessage: string };
+
+async function loadTwins(): Promise<TwinsLoadResult> {
   try {
     const client = createServerApiClient();
-    const { data } = await client.GET("/api/twins");
-    return data?.items ?? [];
+    const { data, error } = await client.GET("/api/twins");
+    if (error || !data) {
+      return { ok: false, errorMessage: "Shadowbook API returned an error while loading twins." };
+    }
+    return { ok: true, items: data.items };
   } catch {
-    return [];
+    return { ok: false, errorMessage: "Shadowbook API is currently unreachable." };
   }
 }
 
 export default async function HomePage() {
-  const twins = await loadTwins();
+  const result = await loadTwins();
 
   return (
     <div className="space-y-8">
@@ -40,25 +47,40 @@ export default async function HomePage() {
         </Link>
       </section>
 
-      {twins.length === 0 ? (
+      {!result.ok ? (
+        <Card className="border-amber-200 bg-amber-50/40">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base text-amber-900">
+              <AlertTriangle className="h-4 w-4" />
+              Unable to Load Deal Digital Twins
+            </CardTitle>
+            <CardDescription className="text-amber-800">{result.errorMessage}</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <Link
+              href="/"
+              className="inline-flex h-8 items-center rounded-md border border-border bg-background px-3 text-xs font-medium hover:bg-accent"
+            >
+              Retry
+            </Link>
+          </CardContent>
+        </Card>
+      ) : result.items.length === 0 ? (
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
               <Building2 className="h-4 w-4 text-muted-foreground" />
-              No Deal Digital Twins Seeded Yet
+              No Deal Digital Twins Available Yet
             </CardTitle>
             <CardDescription>
-              Run{" "}
-              <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
-                seed_showcase.py
-              </code>{" "}
-              or screen a public real estate deal to create your first Deal Digital Twin.
+              The database schema is online and ready. Showcase Deal Digital Twins will appear here
+              once seeded or promoted from the Red-Team Screener.
             </CardDescription>
           </CardHeader>
         </Card>
       ) : (
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {twins.map((twin) => (
+          {result.items.map((twin) => (
             <Link key={twin.id} href={`/twins/${twin.slug}`} className="group block">
               <Card className="h-full transition-colors group-hover:border-zinc-400">
                 <CardHeader>

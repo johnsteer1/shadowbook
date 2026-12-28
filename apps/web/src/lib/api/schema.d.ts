@@ -73,7 +73,7 @@ export interface paths {
         };
         /**
          * Get Health
-         * @description Report service and database connectivity status.
+         * @description Report service and database connectivity status (503 when DB unreachable).
          */
         get: operations["getHealth"];
         put?: never;

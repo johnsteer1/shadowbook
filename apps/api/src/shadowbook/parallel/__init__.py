@@ -1,6 +1,7 @@
 """Parallel Web Systems API integration layer."""
 
 from shadowbook.parallel.client import (
+    AccountingUnavailableError,
     ParallelClient,
     ParallelExtractResponse,
     ParallelMonitorResponse,
@@ -10,6 +11,7 @@ from shadowbook.parallel.client import (
 )
 
 __all__ = [
+    "AccountingUnavailableError",
     "ParallelClient",
     "ParallelExtractResponse",
     "ParallelMonitorResponse",

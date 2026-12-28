@@ -31,6 +31,7 @@ FORBIDDEN_WEB_DB_PACKAGES = [
 FILE_INPUT_PATTERNS = [
     re.compile(r"<input[^>]*type\s*=\s*['\"]file['\"]", re.IGNORECASE),
     re.compile(r"\btype\s*=\s*['\"]file['\"]", re.IGNORECASE),
+    re.compile(r"\btype\s*=\s*\{\s*['\"`]file['\"`]\s*\}", re.IGNORECASE),
 ]
 
 UPLOAD_FILE_PATTERN = re.compile(r"\bUploadFile\b")

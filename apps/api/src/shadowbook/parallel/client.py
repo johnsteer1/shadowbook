@@ -8,15 +8,18 @@ from __future__ import annotations
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import func, select, text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from shadowbook.config import Settings, get_settings
 from shadowbook.db.models import ApiUsageLedger
+
+# Fixed advisory lock key dedicated to serializing Parallel daily spend reservations on Postgres.
+_PARALLEL_SPEND_LOCK_KEY = 738_219_401
 
 ESTIMATED_SKU_COST_USD: dict[str, float] = {
     "search:turbo": 0.002,
@@ -35,6 +38,10 @@ ESTIMATED_SKU_COST_USD: dict[str, float] = {
 
 class SpendCapExceededError(RuntimeError):
     """Raised when the daily Parallel API spend cap would be exceeded."""
+
+
+class AccountingUnavailableError(RuntimeError):
+    """Raised when ParallelClient is invoked without a database session for spend accounting."""
 
 
 class ParallelSearchResult(BaseModel):
@@ -81,17 +88,19 @@ class ParallelMonitorResponse(BaseModel):
 
 
 class ParallelClient:
-    """Async httpx wrapper for Parallel Web Systems API with spend guard and cost logging."""
+    """Async httpx wrapper for Parallel Web Systems API with spend guard and durable accounting."""
 
     def __init__(
         self,
         *,
-        settings: Settings | None = None,
         db: AsyncSession | None = None,
+        accounting_session_factory: async_sessionmaker[AsyncSession] | None = None,
+        settings: Settings | None = None,
         http_client: httpx.AsyncClient | None = None,
     ) -> None:
         self._settings = settings or get_settings()
         self._db = db
+        self._accounting_session_factory = accounting_session_factory
         self._owns_client = http_client is None
         self._http = http_client or httpx.AsyncClient(
             base_url=self._settings.parallel_base_url,
@@ -109,57 +118,159 @@ class ParallelClient:
             "x-api-key": self._settings.parallel_api_key,
         }
 
-    async def get_today_spend_usd(self) -> float:
-        """Compute total estimated Parallel API spend over the last 24 hours."""
-        if self._db is None:
-            return 0.0
+    def _require_storage(self) -> None:
+        if self._accounting_session_factory is None and self._db is None:
+            raise AccountingUnavailableError(
+                "ParallelClient requires `db` or `accounting_session_factory` to enforce spend "
+                "caps and record ApiUsageLedger entries."
+            )
+
+    async def _query_today_spend(self, session: AsyncSession) -> float:
         cutoff = datetime.now(tz=UTC) - timedelta(hours=24)
         stmt = select(func.coalesce(func.sum(ApiUsageLedger.estimated_cost_usd), 0.0)).where(
             ApiUsageLedger.service == "parallel",
             ApiUsageLedger.recorded_at >= cutoff,
         )
-        result = await self._db.execute(stmt)
+        result = await session.execute(stmt)
         return float(result.scalar_one() or 0.0)
 
-    async def _enforce_spend_cap(self, estimated_cost: float) -> None:
-        cap = self._settings.parallel_daily_spend_cap_usd
-        if cap <= 0:
-            return
-        spent = await self.get_today_spend_usd()
-        if spent + estimated_cost > cap:
-            raise SpendCapExceededError(
-                f"Daily Parallel spend cap (${cap:.2f}) exceeded (spent=${spent:.4f}, "
-                f"next=${estimated_cost:.4f})."
-            )
+    async def get_today_spend_usd(self) -> float:
+        """Compute total estimated Parallel API spend over the last 24 hours."""
+        self._require_storage()
+        if self._accounting_session_factory is not None:
+            async with self._accounting_session_factory() as session:
+                return await self._query_today_spend(session)
+        assert self._db is not None
+        return await self._query_today_spend(self._db)
 
-    async def _record_usage(
+    async def _reserve_budget(
         self,
         *,
         endpoint: str,
         sku: str,
         estimated_cost_usd: float,
-        latency_ms: int,
-        status_code: int,
+        units: float,
         twin_id: uuid.UUID | None = None,
         agent_run_id: uuid.UUID | None = None,
         metadata: dict[str, Any] | None = None,
+    ) -> uuid.UUID:
+        """Atomically verify daily cap and insert a durable ApiUsageLedger reservation row."""
+        self._require_storage()
+        cap = self._settings.parallel_daily_spend_cap_usd
+
+        async def _do_reserve(session: AsyncSession) -> uuid.UUID:
+            bind = session.get_bind()
+            if bind is not None and bind.dialect.name == "postgresql":
+                await session.execute(
+                    text("SELECT pg_advisory_xact_lock(:key)"),
+                    {"key": _PARALLEL_SPEND_LOCK_KEY},
+                )
+            if cap > 0:
+                spent = await self._query_today_spend(session)
+                if spent + estimated_cost_usd > cap:
+                    raise SpendCapExceededError(
+                        f"Daily Parallel spend cap (${cap:.2f}) exceeded "
+                        f"(spent=${spent:.4f}, next=${estimated_cost_usd:.4f})."
+                    )
+            entry = ApiUsageLedger(
+                service="parallel",
+                endpoint=endpoint,
+                model_or_sku=sku,
+                twin_id=twin_id,
+                agent_run_id=agent_run_id,
+                units=units,
+                estimated_cost_usd=estimated_cost_usd,
+                latency_ms=0,
+                status_code=0,
+                metadata_json={**(metadata or {}), "state": "reserved"},
+            )
+            session.add(entry)
+            await session.flush()
+            return entry.id
+
+        if self._accounting_session_factory is not None:
+            async with self._accounting_session_factory() as session, session.begin():
+                return await _do_reserve(session)
+
+        assert self._db is not None
+        return await _do_reserve(self._db)
+
+    async def _finalize_reservation(
+        self,
+        ledger_id: uuid.UUID,
+        *,
+        latency_ms: int,
+        status_code: int,
+        error: str | None = None,
     ) -> None:
-        if self._db is None:
+        """Reconcile a previously reserved ApiUsageLedger row with HTTP outcome."""
+
+        async def _do_update(session: AsyncSession) -> None:
+            entry = await session.get(ApiUsageLedger, ledger_id)
+            if entry is None:
+                return
+            entry.latency_ms = latency_ms
+            entry.status_code = status_code
+            updated_meta = dict(entry.metadata_json or {})
+            updated_meta["state"] = "failed" if error else "completed"
+            if error:
+                updated_meta["error"] = error[:500]
+            entry.metadata_json = updated_meta
+            await session.flush()
+
+        if self._accounting_session_factory is not None:
+            async with self._accounting_session_factory() as session, session.begin():
+                await _do_update(session)
             return
-        entry = ApiUsageLedger(
-            service="parallel",
+
+        assert self._db is not None
+        await _do_update(self._db)
+
+    async def _post_with_accounting(
+        self,
+        *,
+        endpoint: str,
+        sku: str,
+        estimated_cost_usd: float,
+        units: float,
+        payload: dict[str, Any],
+        twin_id: uuid.UUID | None = None,
+        agent_run_id: uuid.UUID | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> httpx.Response:
+        """Reserve budget, perform HTTP POST, and reconcile ledger on both success and failure."""
+        ledger_id = await self._reserve_budget(
             endpoint=endpoint,
-            model_or_sku=sku,
+            sku=sku,
+            estimated_cost_usd=estimated_cost_usd,
+            units=units,
             twin_id=twin_id,
             agent_run_id=agent_run_id,
-            units=1.0,
-            estimated_cost_usd=estimated_cost_usd,
-            latency_ms=latency_ms,
-            status_code=status_code,
-            metadata_json=metadata or {},
+            metadata=metadata,
         )
-        self._db.add(entry)
-        await self._db.flush()
+        start = time.perf_counter()
+        try:
+            response = await self._http.post(endpoint, headers=self._headers(), json=payload)
+        except Exception as exc:
+            latency_ms = int((time.perf_counter() - start) * 1000)
+            await self._finalize_reservation(
+                ledger_id,
+                latency_ms=latency_ms,
+                status_code=0,
+                error=f"{type(exc).__name__}: {exc}",
+            )
+            raise
+
+        latency_ms = int((time.perf_counter() - start) * 1000)
+        error_msg = None if response.is_success else f"HTTP {response.status_code}"
+        await self._finalize_reservation(
+            ledger_id,
+            latency_ms=latency_ms,
+            status_code=response.status_code,
+            error=error_msg,
+        )
+        response.raise_for_status()
+        return response
 
     async def search(
         self,
@@ -171,32 +282,29 @@ class ParallelClient:
         twin_id: uuid.UUID | None = None,
         agent_run_id: uuid.UUID | None = None,
     ) -> ParallelSearchResponse:
-        """Execute POST /v1/search with spend guard and usage ledger logging."""
+        """Execute POST /v1/search with atomic spend guard and usage ledger logging."""
+        queries = [q.strip() for q in search_queries if q.strip()][:3]
+        if not queries:
+            raise ValueError("search_queries must contain at least one non-empty query.")
+
         sku = f"search:{mode}"
         est_cost = ESTIMATED_SKU_COST_USD.get(sku, 0.005)
-        await self._enforce_spend_cap(est_cost)
-
         payload: dict[str, Any] = {
             "objective": objective,
-            "search_queries": search_queries[:3],
+            "search_queries": queries,
             "mode": mode,
             "advanced_settings": {"max_results": max_results},
         }
-        start = time.perf_counter()
-        response = await self._http.post("/v1/search", headers=self._headers(), json=payload)
-        latency_ms = int((time.perf_counter() - start) * 1000)
-
-        await self._record_usage(
+        response = await self._post_with_accounting(
             endpoint="/v1/search",
             sku=sku,
             estimated_cost_usd=est_cost,
-            latency_ms=latency_ms,
-            status_code=response.status_code,
+            units=1.0,
+            payload=payload,
             twin_id=twin_id,
             agent_run_id=agent_run_id,
-            metadata={"query_count": len(search_queries[:3]), "mode": mode},
+            metadata={"query_count": len(queries), "mode": mode},
         )
-        response.raise_for_status()
         return ParallelSearchResponse.model_validate(response.json())
 
     async def extract(
@@ -209,68 +317,71 @@ class ParallelClient:
         twin_id: uuid.UUID | None = None,
         agent_run_id: uuid.UUID | None = None,
     ) -> ParallelExtractResponse:
-        """Execute POST /v1/extract with spend guard and usage ledger logging."""
-        sku = f"extract:{mode}"
-        est_cost = ESTIMATED_SKU_COST_USD.get(sku, 0.005) * max(len(urls), 1)
-        await self._enforce_spend_cap(est_cost)
+        """Execute POST /v1/extract with normalized URL list, spend guard, and ledger logging."""
+        normalized_urls = [u.strip() for u in urls if u.strip()][:20]
+        if not normalized_urls:
+            raise ValueError("urls must contain at least one non-empty URL.")
 
+        sku = f"extract:{mode}"
+        est_cost = ESTIMATED_SKU_COST_USD.get(sku, 0.005) * len(normalized_urls)
         payload: dict[str, Any] = {
-            "urls": urls[:20],
+            "urls": normalized_urls,
             "objective": objective,
             "advanced_settings": {"full_content": full_content},
         }
-        start = time.perf_counter()
-        response = await self._http.post("/v1/extract", headers=self._headers(), json=payload)
-        latency_ms = int((time.perf_counter() - start) * 1000)
-
-        await self._record_usage(
+        response = await self._post_with_accounting(
             endpoint="/v1/extract",
             sku=sku,
             estimated_cost_usd=est_cost,
-            latency_ms=latency_ms,
-            status_code=response.status_code,
+            units=float(len(normalized_urls)),
+            payload=payload,
             twin_id=twin_id,
             agent_run_id=agent_run_id,
-            metadata={"url_count": len(urls[:20]), "mode": mode},
+            metadata={"url_count": len(normalized_urls), "mode": mode},
         )
-        response.raise_for_status()
         return ParallelExtractResponse.model_validate(response.json())
 
     async def create_monitor(
         self,
         *,
-        query: str,
         webhook_url: str,
+        query: str | None = None,
+        task_run_id: str | None = None,
         frequency: str = "1d",
-        monitor_type: str = "event_stream",
+        monitor_type: Literal["event_stream", "snapshot"] = "event_stream",
         twin_id: uuid.UUID | None = None,
     ) -> ParallelMonitorResponse:
-        """Execute POST /v1/monitors to register a recurring public-web monitor."""
+        """Execute POST /v1/monitors with settings validated for the monitor type."""
+        settings_payload: dict[str, Any]
+        if monitor_type == "event_stream":
+            if not query or not query.strip():
+                raise ValueError("event_stream monitors require a non-empty `query`.")
+            settings_payload = {"query": query.strip()}
+        elif monitor_type == "snapshot":
+            if not task_run_id or not task_run_id.strip():
+                raise ValueError("snapshot monitors require a non-empty `task_run_id`.")
+            settings_payload = {"task_run_id": task_run_id.strip()}
+        else:
+            raise ValueError(f"Unsupported monitor_type: {monitor_type}")
+
         sku = "monitor:create"
         est_cost = ESTIMATED_SKU_COST_USD[sku]
-        await self._enforce_spend_cap(est_cost)
-
         payload: dict[str, Any] = {
             "type": monitor_type,
             "frequency": frequency,
             "processor": "lite",
-            "settings": {"query": query},
+            "settings": settings_payload,
             "webhook": {"url": webhook_url},
         }
-        start = time.perf_counter()
-        response = await self._http.post("/v1/monitors", headers=self._headers(), json=payload)
-        latency_ms = int((time.perf_counter() - start) * 1000)
-
-        await self._record_usage(
+        response = await self._post_with_accounting(
             endpoint="/v1/monitors",
             sku=sku,
             estimated_cost_usd=est_cost,
-            latency_ms=latency_ms,
-            status_code=response.status_code,
+            units=1.0,
+            payload=payload,
             twin_id=twin_id,
             metadata={"frequency": frequency, "type": monitor_type},
         )
-        response.raise_for_status()
         data: dict[str, Any] = response.json()
         return ParallelMonitorResponse(
             monitor_id=str(data.get("monitor_id") or data.get("id") or ""),
