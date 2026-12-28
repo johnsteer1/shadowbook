@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import uuid
 from datetime import UTC, datetime
@@ -35,6 +36,8 @@ from shadowbook.schemas.twins import (
     TwinListResponse,
     TwinSummary,
 )
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/twins", tags=["twins"])
 
@@ -366,7 +369,28 @@ async def promote_twin(
         updated_at=now,
     )
     db.add(monitor)
-    await db.commit()
+    try:
+        await db.commit()
+    except Exception as exc:
+        await db.rollback()
+        if parallel_monitor_id:
+            try:
+                await parallel.cancel_monitor(parallel_monitor_id)
+            except Exception:
+                logger.exception(
+                    "Failed to cancel orphaned Parallel monitor %s after DB commit failure",
+                    parallel_monitor_id,
+                )
+        if isinstance(exc, IntegrityError):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Conflicting Deal Digital Twin or monitor record.",
+            ) from exc
+        logger.exception("Failed to commit promoted Deal Digital Twin '%s'", slug)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to persist promoted Deal Digital Twin.",
+        ) from exc
 
     return await _load_twin_detail(db, twin.slug)
 
@@ -486,13 +510,27 @@ async def run_twin_deep_research(
     db.add(event)
     await db.flush()
 
-    triage_result = await triage_monitor_event(
-        db=db,
-        parallel=parallel,
-        settings=settings,
-        event=event,
-        model_override=model_override,
-    )
+    try:
+        triage_result = await triage_monitor_event(
+            db=db,
+            parallel=parallel,
+            settings=settings,
+            event=event,
+            model_override=model_override,
+        )
+    except Exception as exc:
+        logger.exception("Triage evaluation failed for deep-research event %s", event.id)
+        if event.triage_status != "failed":
+            event.triage_status = "failed"
+        try:
+            await db.commit()
+        except Exception:
+            logger.exception("Failed to commit failed triage audit trail for event %s", event.id)
+            await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Triage evaluation failed.",
+        ) from exc
     await db.commit()
 
     refreshed_twin = await _load_twin_detail(db, twin.slug)

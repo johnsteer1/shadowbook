@@ -6,19 +6,34 @@ from collections.abc import AsyncIterator
 
 from fastapi import Depends
 from pydantic_ai.models import Model
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from shadowbook.config import Settings, get_settings
-from shadowbook.db.session import get_db
+from shadowbook.db.session import get_db, get_dedicated_accounting_session_factory
 from shadowbook.parallel.client import ParallelClient
+
+
+def get_accounting_session_factory() -> async_sessionmaker[AsyncSession] | None:
+    """Return dedicated session factory for short-lived durable Parallel spend accounting.
+
+    Overridable in tests (e.g., returning None for isolated in-memory SQLite unit tests).
+    """
+    return get_dedicated_accounting_session_factory()
 
 
 async def get_parallel_client(
     db: AsyncSession = Depends(get_db),
+    accounting_session_factory: async_sessionmaker[AsyncSession] | None = Depends(
+        get_accounting_session_factory
+    ),
     settings: Settings = Depends(get_settings),
 ) -> AsyncIterator[ParallelClient]:
-    """Yield a scoped ParallelClient bound to the request DB session and close it on exit."""
-    client = ParallelClient(db=db, settings=settings)
+    """Yield a scoped ParallelClient bound to durable accounting and close it on exit."""
+    client = ParallelClient(
+        db=db,
+        accounting_session_factory=accounting_session_factory,
+        settings=settings,
+    )
     try:
         yield client
     finally:

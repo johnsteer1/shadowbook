@@ -6,9 +6,12 @@ import uuid
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from shadowbook.schemas.common import validate_http_url
 
 TriageSeverity = Literal["info", "watch", "alert", "critical"]
+MAX_WEBHOOK_CITATIONS = 25
 
 
 class TriageCitation(BaseModel):
@@ -18,6 +21,11 @@ class TriageCitation(BaseModel):
     url: str = Field(min_length=1, max_length=2048)
     excerpt: str = Field(default="", max_length=1000)
     published_at: str | None = Field(default=None, max_length=64)
+
+    @field_validator("url")
+    @classmethod
+    def _validate_url(cls, value: str) -> str:
+        return validate_http_url(value)
 
 
 class HypothesisProbabilityUpdate(BaseModel):
@@ -105,7 +113,7 @@ class ParallelWebhookPayload(BaseModel):
         return ""
 
     def resolved_citations(self) -> list[dict[str, Any]]:
-        """Extract normalized public citations from payload or nested data."""
+        """Extract normalized, strictly validated public citations (capped at 25)."""
         raw_items: list[Any] = list(self.citations)
         if not raw_items and isinstance(self.data, dict):
             nested = self.data.get("citations") or self.data.get("source_urls") or []
@@ -114,16 +122,24 @@ class ParallelWebhookPayload(BaseModel):
 
         normalized: list[dict[str, Any]] = []
         for item in raw_items:
-            if isinstance(item, str) and item.strip():
-                normalized.append({"url": item.strip(), "title": item.strip(), "excerpt": ""})
+            if len(normalized) >= MAX_WEBHOOK_CITATIONS:
+                break
+            if isinstance(item, str):
+                try:
+                    valid_url = validate_http_url(item)
+                except ValueError:
+                    continue
+                normalized.append({"url": valid_url, "title": valid_url[:300], "excerpt": ""})
             elif isinstance(item, dict):
-                url = str(item.get("url") or "").strip()
-                if not url:
+                raw_url = str(item.get("url") or "")
+                try:
+                    valid_url = validate_http_url(raw_url)
+                except ValueError:
                     continue
                 normalized.append(
                     {
-                        "url": url,
-                        "title": str(item.get("title") or url)[:300],
+                        "url": valid_url,
+                        "title": str(item.get("title") or valid_url)[:300],
                         "excerpt": str(item.get("excerpt") or "")[:1000],
                         "published_at": item.get("published_at"),
                     }

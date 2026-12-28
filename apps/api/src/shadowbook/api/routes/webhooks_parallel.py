@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -23,6 +24,8 @@ from shadowbook.db.session import get_db
 from shadowbook.parallel.client import ParallelClient
 from shadowbook.schemas.triage import ParallelWebhookPayload, ParallelWebhookResponse
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/webhooks", tags=["webhooks"])
 
 
@@ -31,14 +34,15 @@ def _verify_webhook_signature(
     raw_body: bytes,
     settings: Settings,
 ) -> None:
-    """Verify HMAC-SHA256 signature on incoming webhook requests when webhook_secret is set."""
-    if not settings.webhook_secret:
-        if settings.is_production:
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Webhook signature verification is not configured.",
-            )
-        return
+    """Verify HMAC-SHA256 signature on incoming webhook requests (fail-closed by default)."""
+    secret = settings.webhook_secret.strip()
+    if not secret:
+        if settings.allow_unsigned_webhooks_in_dev and not settings.is_production:
+            return
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Webhook signature verification is not configured.",
+        )
 
     raw_sig = request.headers.get("x-shadowbook-signature") or request.headers.get(
         "x-parallel-signature"
@@ -54,7 +58,7 @@ def _verify_webhook_signature(
         provided = provided[7:].strip()
 
     expected = hmac.new(
-        settings.webhook_secret.encode("utf-8"),
+        secret.encode("utf-8"),
         raw_body,
         hashlib.sha256,
     ).hexdigest()
@@ -123,78 +127,107 @@ async def receive_parallel_webhook(
             detail=exc.errors(),
         ) from exc
 
-    external_id = payload.resolved_external_id()
-    if external_id:
-        existing = (
-            await db.execute(select(Event).where(Event.external_id == external_id))
-        ).scalar_one_or_none()
-        if existing is not None:
-            return await _build_duplicate_response(db, existing)
+    external_id = (
+        payload.resolved_external_id() or f"body-sha256:{hashlib.sha256(raw_body).hexdigest()}"
+    )
+    existing_stmt = select(Event).where(Event.external_id == external_id)
+    bind = db.get_bind()
+    if bind is not None and bind.dialect.name == "postgresql":
+        existing_stmt = existing_stmt.with_for_update()
+    existing = (await db.execute(existing_stmt)).scalar_one_or_none()
+    if existing is not None and existing.triage_status != "failed":
+        return await _build_duplicate_response(db, existing)
 
     monitor: Monitor | None = None
     twin: Twin | None = None
 
-    parallel_monitor_id = payload.resolved_monitor_id()
-    if parallel_monitor_id:
-        monitor = (
-            await db.execute(
-                select(Monitor).where(Monitor.parallel_monitor_id == parallel_monitor_id)
+    if existing is not None:
+        # Allow retries to re-triage a previously failed delivery while preserving the event row.
+        event = existing
+        event.triage_status = "pending"
+        if event.twin_id is not None:
+            twin = await db.get(Twin, event.twin_id)
+        if twin is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="No matching Deal Digital Twin found for retry webhook event.",
             )
-        ).scalar_one_or_none()
-        if monitor is not None:
-            twin = await db.get(Twin, monitor.twin_id)
-
-    if twin is None and payload.twin_slug:
-        twin = (
-            await db.execute(select(Twin).where(Twin.slug == payload.twin_slug.strip()))
-        ).scalar_one_or_none()
-
-    if twin is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="No matching monitor or Deal Digital Twin found for webhook payload.",
-        )
-
-    now = utcnow()
-    if monitor is not None:
-        monitor.last_triggered_at = now
-
-    event = Event(
-        twin_id=twin.id,
-        monitor_id=monitor.id if monitor is not None else None,
-        external_id=external_id,
-        source="parallel_monitor",
-        severity=payload.severity or "info",
-        title=payload.resolved_title(),
-        summary=payload.resolved_summary(),
-        raw_payload=raw_dict,
-        citations=payload.resolved_citations(),
-        triage_status="pending",
-        occurred_at=payload.occurred_at or now,
-    )
-    db.add(event)
-    try:
-        await db.flush()
-    except IntegrityError as exc:
-        await db.rollback()
-        if external_id:
-            existing = (
-                await db.execute(select(Event).where(Event.external_id == external_id))
+    else:
+        parallel_monitor_id = payload.resolved_monitor_id()
+        if parallel_monitor_id:
+            monitor = (
+                await db.execute(
+                    select(Monitor).where(Monitor.parallel_monitor_id == parallel_monitor_id)
+                )
             ).scalar_one_or_none()
-            if existing is not None:
-                return await _build_duplicate_response(db, existing)
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Conflicting webhook event record.",
-        ) from exc
+            if monitor is not None:
+                twin = await db.get(Twin, monitor.twin_id)
 
-    triage_result = await triage_monitor_event(
-        db=db,
-        parallel=parallel,
-        settings=settings,
-        event=event,
-        model_override=model_override,
-    )
+        if twin is None and payload.twin_slug:
+            twin = (
+                await db.execute(select(Twin).where(Twin.slug == payload.twin_slug.strip()))
+            ).scalar_one_or_none()
+
+        if twin is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="No matching monitor or Deal Digital Twin found for webhook payload.",
+            )
+
+        now = utcnow()
+        if monitor is not None:
+            monitor.last_triggered_at = now
+
+        event = Event(
+            twin_id=twin.id,
+            monitor_id=monitor.id if monitor is not None else None,
+            external_id=external_id,
+            source="parallel_monitor",
+            severity=payload.severity or "info",
+            title=payload.resolved_title(),
+            summary=payload.resolved_summary(),
+            raw_payload=raw_dict,
+            citations=payload.resolved_citations(),
+            triage_status="pending",
+            occurred_at=payload.occurred_at or now,
+        )
+        db.add(event)
+        try:
+            await db.flush()
+        except IntegrityError as exc:
+            await db.rollback()
+            if external_id:
+                existing = (
+                    await db.execute(select(Event).where(Event.external_id == external_id))
+                ).scalar_one_or_none()
+                if existing is not None:
+                    return await _build_duplicate_response(db, existing)
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Conflicting webhook event record.",
+            ) from exc
+
+    try:
+        triage_result = await triage_monitor_event(
+            db=db,
+            parallel=parallel,
+            settings=settings,
+            event=event,
+            model_override=model_override,
+        )
+    except Exception as exc:
+        logger.exception("Triage evaluation failed for webhook event %s", event.id)
+        if event.triage_status != "failed":
+            event.triage_status = "failed"
+        try:
+            await db.commit()
+        except Exception:
+            logger.exception("Failed to commit failed triage audit trail for event %s", event.id)
+            await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Triage evaluation failed.",
+        ) from exc
     await db.commit()
 
     return ParallelWebhookResponse(

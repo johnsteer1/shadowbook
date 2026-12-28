@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import time
 from collections.abc import Awaitable, Callable
 
 from pydantic_ai import Agent
 from pydantic_ai.models import Model
+from pydantic_ai.usage import RunUsage, UsageLimits
 
 from shadowbook.agents.base import build_model_settings, record_agent_run
 from shadowbook.agents.deps import ShadowDeps
@@ -17,6 +19,8 @@ from shadowbook.db.models import AgentRun
 from shadowbook.schemas.screener import ScreenerReport, ScreenerRequest
 
 SCREENER_AGENT_NAME = "public_screener"
+SCREENER_TIMEOUT_SECONDS = 55.0
+SCREENER_USAGE_LIMITS = UsageLimits(request_limit=8, tool_calls_limit=10)
 
 SCREENER_INSTRUCTIONS = """\
 You are Shadowbook's institutional Commercial Real Estate (CRE) Public Red-Team Screener.
@@ -49,7 +53,7 @@ PhaseCallback = Callable[[str, str], Awaitable[None]]
 def build_screener_agent(
     model: Model | str | None = None,
 ) -> Agent[ShadowDeps, ScreenerReport]:
-    """Construct the Public Red-Team Screener Pydantic AI agent with Parallel tools."""
+    """Construct the Public Red-Team Screener Pydantic AI agent with bounded Parallel tools."""
     resolved_model: Model | str = model if model is not None else get_settings().llm_model_strong
     agent: Agent[ShadowDeps, ScreenerReport] = Agent(
         resolved_model,
@@ -57,7 +61,7 @@ def build_screener_agent(
         output_type=ScreenerReport,
         instructions=SCREENER_INSTRUCTIONS,
     )
-    return register_parallel_tools(agent)
+    return register_parallel_tools(agent, include_deep_research=False)
 
 
 def build_screener_user_prompt(request: ScreenerRequest) -> str:
@@ -95,6 +99,7 @@ async def run_public_screener(
     *,
     model: Model | str | None = None,
     on_phase: PhaseCallback | None = None,
+    timeout_seconds: float = SCREENER_TIMEOUT_SECONDS,
 ) -> tuple[ScreenerReport, AgentRun]:
     """Execute the Red-Team Screener agent and persist trace + usage to agent_runs."""
     resolved_model: Model | str = model if model is not None else deps.settings.llm_model_strong
@@ -109,9 +114,19 @@ async def run_public_screener(
         await on_phase("searching", "Querying Parallel public web search and primary filings...")
 
     model_settings = build_model_settings(strong=True) if isinstance(resolved_model, str) else None
+    run_usage = RunUsage()
     start = time.perf_counter()
     try:
-        result = await agent.run(prompt, deps=deps, model_settings=model_settings)
+        result = await asyncio.wait_for(
+            agent.run(
+                prompt,
+                deps=deps,
+                model_settings=model_settings,
+                usage=run_usage,
+                usage_limits=SCREENER_USAGE_LIMITS,
+            ),
+            timeout=timeout_seconds,
+        )
     except Exception as exc:
         latency_ms = int((time.perf_counter() - start) * 1000)
         with contextlib.suppress(Exception):
@@ -122,8 +137,8 @@ async def run_public_screener(
                 input_summary=input_summary,
                 output=None,
                 messages=[],
-                input_tokens=0,
-                output_tokens=0,
+                input_tokens=int(run_usage.input_tokens or 0),
+                output_tokens=int(run_usage.output_tokens or 0),
                 latency_ms=latency_ms,
                 status="failed",
                 error_message=f"{type(exc).__name__}: {exc}"[:1000],

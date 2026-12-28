@@ -15,7 +15,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 # Allow running directly from repo root or apps/api via uv run.
@@ -46,6 +46,8 @@ from shadowbook.schemas.screener import (  # noqa: E402
 )
 
 _SEED_NS = uuid.UUID("a3f5c8e2-4b91-4d70-9c11-7e2b9104d5a8")
+# Fixed advisory lock key dedicated to serializing concurrent showcase seeding on Postgres.
+_SHOWCASE_SEED_LOCK_KEY = 738_219_402
 
 
 def _det_uuid(key: str) -> uuid.UUID:
@@ -1310,6 +1312,13 @@ def _build_showcase_screener_runs(
 
 async def seed_showcase_data(db: AsyncSession) -> SeedSummary:
     """Idempotently seed 5 Showcase Twins, entities, alt-data series, runs, ledger, and feedback."""
+    bind = db.get_bind()
+    if bind is not None and bind.dialect.name == "postgresql":
+        await db.execute(
+            text("SELECT pg_advisory_xact_lock(:key)"),
+            {"key": _SHOWCASE_SEED_LOCK_KEY},
+        )
+
     summary = SeedSummary()
     now = datetime.now(tz=UTC)
 

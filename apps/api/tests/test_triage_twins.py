@@ -17,11 +17,14 @@ from fastapi import HTTPException
 from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.requests import Request
 
 from shadowbook.agents.base import deserialize_messages
-from shadowbook.api.dependencies import get_triage_model_override
+from shadowbook.api.dependencies import (
+    get_accounting_session_factory,
+    get_triage_model_override,
+)
 from shadowbook.api.routes.webhooks_parallel import _verify_webhook_signature
 from shadowbook.config import Settings, get_settings
 from shadowbook.db.models import (
@@ -59,6 +62,7 @@ async def _build_test_client(
     test_settings: Settings,
     *,
     triage_model: FunctionModel | None = None,
+    accounting_session_factory: async_sessionmaker[AsyncSession] | None = None,
 ) -> AsyncIterator[httpx.AsyncClient]:
     app = create_app(enable_telemetry=False)
 
@@ -70,6 +74,7 @@ async def _build_test_client(
 
     app.dependency_overrides[get_db] = _override_db
     app.dependency_overrides[get_settings] = _override_settings
+    app.dependency_overrides[get_accounting_session_factory] = lambda: accounting_session_factory
     if triage_model is not None:
         app.dependency_overrides[get_triage_model_override] = lambda: triage_model
 
