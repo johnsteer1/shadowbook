@@ -556,7 +556,7 @@ export function RadarDashboard({ initialData }: RadarDashboardProps) {
       {/* Public Signal Evidence Ledger + Tracked Public Entities */}
       <div className="grid gap-6 lg:grid-cols-3">
         {/* Evidence Ledger (2 cols) */}
-        <Card className="lg:col-span-2">
+        <Card className="min-w-0 lg:col-span-2">
           <CardHeader>
             <CardTitle className="text-base">Public Signal Evidence Ledger</CardTitle>
             <CardDescription>
