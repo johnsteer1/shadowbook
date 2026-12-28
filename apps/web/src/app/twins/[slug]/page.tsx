@@ -7,6 +7,30 @@ import { notFound } from "next/navigation";
 
 export const dynamic = "force-dynamic";
 
+type SeverityFilterValue = "all" | "critical" | "alert" | "watch" | "info";
+
+const SEVERITY_FILTER_VALUES: readonly SeverityFilterValue[] = [
+  "all",
+  "critical",
+  "alert",
+  "watch",
+  "info",
+];
+
+function parseSeverityFilter(raw: string | string[] | undefined): SeverityFilterValue {
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  if (value && (SEVERITY_FILTER_VALUES as readonly string[]).includes(value)) {
+    return value as SeverityFilterValue;
+  }
+  return "all";
+}
+
+function parseHypothesisId(raw: string | string[] | undefined): string | null {
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : null;
+}
+
 type TwinLoadResult =
   | { status: "ok"; twin: ApiSchemas["TwinDetailResponse"] }
   | { status: "not_found" }
@@ -38,10 +62,12 @@ async function loadTwin(slug: string): Promise<TwinLoadResult> {
 
 export default async function TwinDetailPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ slug: string }>;
+  searchParams: Promise<{ hyp?: string | string[]; severity?: string | string[] }>;
 }) {
-  const { slug } = await params;
+  const [{ slug }, resolvedSearchParams] = await Promise.all([params, searchParams]);
   const result = await loadTwin(slug);
 
   if (result.status === "not_found") {
@@ -86,5 +112,11 @@ export default async function TwinDetailPage({
     );
   }
 
-  return <TwinWorkspaceClient initialTwin={result.twin} />;
+  return (
+    <TwinWorkspaceClient
+      initialTwin={result.twin}
+      initialHypothesisId={parseHypothesisId(resolvedSearchParams.hyp)}
+      initialSeverity={parseSeverityFilter(resolvedSearchParams.severity)}
+    />
+  );
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import { AccessGateControl } from "@/components/access-gate-control";
-import { ScreenerProvider, useScreener } from "@/components/screener-provider";
+import { ScreenerProvider, useScreenerStatus } from "@/components/screener-provider";
 import { cn } from "@/lib/utils";
 import { Activity, BarChart3, Building2, Loader2, Radar, ShieldAlert } from "lucide-react";
 import Link from "next/link";
@@ -15,14 +15,23 @@ const NAV_ITEMS = [
   { href: "/evals", label: "Evals & Economics", shortLabel: "Evals", icon: BarChart3 },
 ];
 
+const CONTAINER_CLASS = "mx-auto w-full max-w-[1600px] px-4 sm:px-6 lg:px-8";
+
 function AppShellInner({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const { isStreaming, hasUnreadCompletion } = useScreener();
+  const { isStreaming, hasUnreadCompletion } = useScreenerStatus();
 
   return (
     <div className="min-h-screen bg-background text-foreground">
-      <header className="no-print sticky top-0 z-40 border-b border-border bg-background/95 backdrop-blur">
-        <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-2 px-4 sm:px-6">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-3 focus:z-50 focus:rounded-md focus:border focus:border-border focus:bg-background focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-foreground focus:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        Skip to main content
+      </a>
+
+      <header className="no-print sticky top-0 z-40 border-b border-border bg-background">
+        <div className={cn(CONTAINER_CLASS, "flex h-14 items-center justify-between gap-2")}>
           <div className="flex min-w-0 items-center gap-6">
             <Link
               href="/"
@@ -32,12 +41,12 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
                 <Activity className="h-4 w-4" />
               </span>
               <span>Shadowbook</span>
-              <span className="hidden rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase tracking-wider text-muted-foreground sm:inline-block">
+              <span className="hidden rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase tracking-wider text-muted-foreground xl:inline-block">
                 100% Public Data
               </span>
             </Link>
 
-            <nav className="hidden items-center gap-1 md:flex" aria-label="Main navigation">
+            <nav className="hidden items-center gap-1 lg:flex" aria-label="Main navigation">
               {NAV_ITEMS.map(({ href, label, icon: Icon }) => {
                 const active = href === "/" ? pathname === "/" : pathname.startsWith(href);
                 const isScreenerLink = href === "/screen";
@@ -45,8 +54,9 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
                   <Link
                     key={href}
                     href={href}
+                    aria-current={active ? "page" : undefined}
                     className={cn(
-                      "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors",
+                      "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium transition-colors",
                       active
                         ? "bg-secondary text-foreground"
                         : "text-muted-foreground hover:bg-muted hover:text-foreground",
@@ -79,9 +89,12 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
           <AccessGateControl />
         </div>
 
-        {/* Mobile navigation strip (< md) */}
+        {/* Mobile & tablet portrait navigation strip (< lg) */}
         <nav
-          className="flex items-center gap-1 overflow-x-auto border-t border-border/70 px-3 py-1.5 md:hidden"
+          className={cn(
+            CONTAINER_CLASS,
+            "flex items-center gap-1 overflow-x-auto border-t border-border/70 py-1.5 lg:hidden",
+          )}
           aria-label="Mobile navigation"
         >
           {NAV_ITEMS.map(({ href, shortLabel, icon: Icon }) => {
@@ -91,6 +104,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
               <Link
                 key={href}
                 href={href}
+                aria-current={active ? "page" : undefined}
                 className={cn(
                   "inline-flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
                   active
@@ -112,7 +126,9 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
         </nav>
       </header>
 
-      <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6">{children}</main>
+      <main id="main-content" tabIndex={-1} className={cn(CONTAINER_CLASS, "py-5 sm:py-6")}>
+        {children}
+      </main>
     </div>
   );
 }
