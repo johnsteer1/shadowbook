@@ -55,7 +55,7 @@ export interface paths {
         put?: never;
         /**
          * Unlock Access
-         * @description Validate APP_ACCESS_CODE and issue an HTTP-only signed access cookie.
+         * @description Validate APP_ACCESS_CODE (with DB-backed rate limiting) and issue signed cookie.
          */
         post: operations["unlockAccess"];
         delete?: never;

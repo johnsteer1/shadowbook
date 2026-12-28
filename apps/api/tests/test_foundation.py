@@ -117,6 +117,9 @@ async def test_access_gate_cookie_lifecycle(api_client: httpx.AsyncClient) -> No
     bad = await api_client.post("/api/auth/unlock", json={"access_code": "wrong-code"})
     assert bad.status_code == 403
 
+    bad_unicode = await api_client.post("/api/auth/unlock", json={"access_code": "café"})
+    assert bad_unicode.status_code == 403
+
     ok = await api_client.post("/api/auth/unlock", json={"access_code": "test-secret-code"})
     assert ok.status_code == 200
     assert ok.json()["unlocked"] is True

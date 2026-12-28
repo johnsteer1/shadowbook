@@ -47,6 +47,8 @@ jobs:
   integration-tests:
     name: integration-tests
     runs-on: ubuntu-latest
+    env:
+      NEON_BRANCH_NAME: pr-${{ github.event.pull_request.number }}-${{ github.run_id }}
     steps:
       - uses: actions/checkout@v4
 
@@ -61,33 +63,62 @@ jobs:
         working-directory: apps/api
         run: uv sync --frozen --dev
 
+      - name: Determine database backend (Neon PR branch vs local Postgres for forks)
+        id: db_mode
+        env:
+          HAS_NEON_KEY: ${{ secrets.NEON_API_KEY != '' }}
+        run: |
+          if [[ "$HAS_NEON_KEY" == "true" ]]; then
+            echo "use_neon=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "use_neon=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Create ephemeral Neon PR branch
+        if: steps.db_mode.outputs.use_neon == 'true'
         id: create_branch
         uses: neondatabase/create-branch-action@v6
         with:
           project_id: ${{ vars.NEON_PROJECT_ID }}
-          branch_name: pr-${{ github.event.pull_request.number }}-${{ github.run_id }}
+          branch_name: ${{ env.NEON_BRANCH_NAME }}
           api_key: ${{ secrets.NEON_API_KEY }}
 
-      - name: Run Alembic upgrade & schema check against Neon PR branch
+      - name: Start ephemeral local Postgres (fork PR fallback)
+        if: steps.db_mode.outputs.use_neon != 'true'
+        run: |
+          docker run -d --name pg-ci \
+            -e POSTGRES_USER=postgres \
+            -e POSTGRES_PASSWORD=postgres \
+            -e POSTGRES_DB=shadowbook \
+            -p 127.0.0.1:5432:5432 \
+            postgres:16-alpine
+          for i in $(seq 1 20); do
+            if docker exec pg-ci pg_isready -U postgres -d shadowbook >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+
+      - name: Run Alembic upgrade & schema check
         working-directory: apps/api
         env:
-          DATABASE_URL: ${{ steps.create_branch.outputs.db_url }}
+          DATABASE_URL: ${{ steps.db_mode.outputs.use_neon == 'true' && steps.create_branch.outputs.db_url || 'postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/shadowbook' }}
         run: |
           uv run alembic upgrade head
           uv run alembic check
 
-      - name: Run pytest integration suite against Neon PR branch
+      - name: Run pytest integration suite against Postgres
         working-directory: apps/api
         env:
-          DATABASE_URL: ${{ steps.create_branch.outputs.db_url }}
+          DATABASE_URL: ${{ steps.db_mode.outputs.use_neon == 'true' && steps.create_branch.outputs.db_url || 'postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/shadowbook' }}
           SHADOWBOOK_INTEGRATION_DB: "1"
         run: uv run pytest -v
 
       - name: Delete ephemeral Neon PR branch
-        if: always() && steps.create_branch.outputs.branch_id != ''
+        if: always() && steps.db_mode.outputs.use_neon == 'true'
         uses: neondatabase/delete-branch-action@v3
+        continue-on-error: true
         with:
           project_id: ${{ vars.NEON_PROJECT_ID }}
-          branch: ${{ steps.create_branch.outputs.branch_id }}
+          branch: ${{ steps.create_branch.outputs.branch_id || env.NEON_BRANCH_NAME }}
           api_key: ${{ secrets.NEON_API_KEY }}
