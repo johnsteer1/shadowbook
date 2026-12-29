@@ -9,6 +9,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from shadowbook.schemas.common import validate_http_url
+from shadowbook.schemas.screener import DealRole, DealStrategy, DealType
 from shadowbook.schemas.triage import TriageDecision
 
 
@@ -143,6 +144,14 @@ class PromoteHypothesisInput(BaseModel):
     evidence_summary: str = Field(default="", max_length=2000)
 
 
+class PromoteMonitorInput(BaseModel):
+    """Always-on monitor created when promoting a screened deal into a twin."""
+
+    name: str = Field(min_length=2, max_length=160)
+    query: str = Field(min_length=5, max_length=500)
+    frequency: Literal["1h", "6h", "1d", "1w"] = "1d"
+
+
 class PromoteTwinRequest(BaseModel):
     """Request payload for POST /api/twins/promote."""
 
@@ -155,7 +164,14 @@ class PromoteTwinRequest(BaseModel):
     public_address: str | None = Field(default=None, max_length=255)
     public_source_urls: list[str] = Field(default_factory=list, max_length=25)
     is_showcase: bool = False
+    # Deal ontology carried from the screener (optional for legacy callers).
+    deal_type: DealType | None = None
+    strategy: DealStrategy | None = None
+    role: DealRole | None = None
+    scale_and_basis: str | None = Field(default=None, max_length=300)
+    counterparty: str | None = Field(default=None, max_length=300)
     hypotheses: list[PromoteHypothesisInput] = Field(default_factory=list, max_length=12)
+    monitors: list[PromoteMonitorInput] = Field(default_factory=list, max_length=5)
     monitor_name: str | None = Field(default=None, max_length=255)
     monitor_query: str | None = Field(default=None, max_length=2000)
     monitor_frequency: Literal["1h", "6h", "1d", "1w"] = "1d"

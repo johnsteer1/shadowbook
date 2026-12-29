@@ -10,6 +10,19 @@ from pydantic import BaseModel, Field, field_validator
 
 from shadowbook.schemas.common import validate_http_url
 
+# Structured deal ontology shared by the screener and Deal Digital Twin promotion.
+DealType = Literal[
+    "single_asset_acquisition",
+    "development_land",
+    "adaptive_reuse_conversion",
+    "public_reit_ma",
+    "distressed_debt_cmbs",
+]
+DealStrategy = Literal["core", "core_plus", "value_add", "opportunistic", "credit_debt"]
+DealRole = Literal["equity_buyer", "lender_note_buyer", "jv_partner", "skeptic_short"]
+
+DEAL_PROMPT_MIN_WORDS = 4
+
 
 class RedFlagItem(BaseModel):
     """Structured public-data risk or red flag identified during screening."""
@@ -66,6 +79,10 @@ class ScreenerReport(BaseModel):
     asset_class: str = Field(min_length=2, max_length=64)
     market: str = Field(min_length=2, max_length=128)
     submarket: str | None = Field(default=None, max_length=128)
+    # Optional so previously archived agent_runs.output_json rows still deserialize.
+    deal_type: DealType | None = None
+    strategy: DealStrategy | None = None
+    role: DealRole | None = None
     verdict: Literal["proceed", "caution", "pass"]
     conviction_score: int = Field(ge=0, le=100)
     thesis_summary: str = Field(min_length=10, max_length=3000)
@@ -76,19 +93,55 @@ class ScreenerReport(BaseModel):
 
 
 class ScreenerRequest(BaseModel):
-    """Request payload for POST /api/screen (strictly public inputs, zero file uploads)."""
+    """Request payload for POST /api/screen (strictly public inputs, zero file uploads).
+
+    Shadowbook screens a specific deal (asset, transaction, and caller role), never a
+    whole market, sector, or bare ticker — every field is required except the optional
+    deal-specification metadata and public URLs.
+    """
 
     deal_prompt: str = Field(
-        min_length=3,
+        min_length=15,
         max_length=2000,
-        description="Public property name, REIT/operator, address, or market opportunity.",
+        description=(
+            "Specific deal description: property/asset, address or submarket, transaction "
+            "structure, and counterparty. Not a bare market, sector, or ticker query."
+        ),
     )
-    asset_class: str = Field(default="Multifamily", min_length=2, max_length=64)
-    market: str | None = Field(default=None, max_length=128)
-    thesis_angle: str | None = Field(
-        default=None,
+    deal_type: DealType = Field(
+        description="Deal archetype being screened (acquisition, development land, etc.).",
+    )
+    strategy: DealStrategy = Field(
+        description="Investment strategy mandate (core, value_add, opportunistic, credit_debt...).",
+    )
+    asset_class: str = Field(
+        min_length=2,
+        max_length=64,
+        description="Property type, e.g. Industrial, Multifamily, Self-Storage.",
+    )
+    market: str = Field(
+        min_length=2,
+        max_length=128,
+        description="Metro / market, e.g. Austin, TX.",
+    )
+    thesis_angle: str = Field(
+        min_length=20,
         max_length=2000,
-        description="Optional public investment thesis or risk focus to red-team.",
+        description="Public investment thesis or risk angle to red-team.",
+    )
+    role: DealRole = Field(
+        default="equity_buyer",
+        description="The caller's seat in the deal, which orients hypothesis direction.",
+    )
+    scale_and_basis: str | None = Field(
+        default=None,
+        max_length=300,
+        description="Optional deal scale and valuation basis, e.g. '$48M / $185 per SF'.",
+    )
+    counterparty: str | None = Field(
+        default=None,
+        max_length=300,
+        description="Optional public counterparty (seller, sponsor, borrower, or REIT).",
     )
     public_urls: list[str] = Field(
         default_factory=list,
@@ -98,11 +151,45 @@ class ScreenerRequest(BaseModel):
 
     @field_validator("deal_prompt")
     @classmethod
-    def _strip_prompt(cls, value: str) -> str:
+    def _validate_deal_prompt(cls, value: str) -> str:
         cleaned = value.strip()
-        if len(cleaned) < 3:
-            raise ValueError("deal_prompt must contain at least 3 non-whitespace characters.")
+        if len(cleaned) < 15:
+            raise ValueError(
+                "deal_prompt must contain at least 15 non-whitespace characters describing a "
+                "specific deal."
+            )
+        if len(cleaned.split()) < DEAL_PROMPT_MIN_WORDS:
+            raise ValueError(
+                "deal_prompt looks like a bare market, sector, or ticker query. Shadowbook "
+                "screens specific deals, not whole markets or bare tickers — describe the "
+                "property or note, its location, and the transaction (for example: 'Acquire "
+                "the 420k SF infill warehouse at 100 Logistics Way, Round Rock TX from Prologis')."
+            )
         return cleaned
+
+    @field_validator("asset_class", "market")
+    @classmethod
+    def _strip_short_text(cls, value: str) -> str:
+        cleaned = value.strip()
+        if len(cleaned) < 2:
+            raise ValueError("Field must contain at least 2 non-whitespace characters.")
+        return cleaned
+
+    @field_validator("thesis_angle")
+    @classmethod
+    def _validate_thesis_angle(cls, value: str) -> str:
+        cleaned = value.strip()
+        if len(cleaned) < 20:
+            raise ValueError("thesis_angle must contain at least 20 non-whitespace characters.")
+        return cleaned
+
+    @field_validator("scale_and_basis", "counterparty")
+    @classmethod
+    def _strip_optional_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
 
     @field_validator("public_urls")
     @classmethod

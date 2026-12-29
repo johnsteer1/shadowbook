@@ -1325,12 +1325,32 @@ export interface components {
             title: string;
         };
         /**
+         * PromoteMonitorInput
+         * @description Always-on monitor created when promoting a screened deal into a twin.
+         */
+        PromoteMonitorInput: {
+            /**
+             * Frequency
+             * @default 1d
+             * @enum {string}
+             */
+            frequency: "1h" | "6h" | "1d" | "1w";
+            /** Name */
+            name: string;
+            /** Query */
+            query: string;
+        };
+        /**
          * PromoteTwinRequest
          * @description Request payload for POST /api/twins/promote.
          */
         PromoteTwinRequest: {
             /** Asset Class */
             asset_class: string;
+            /** Counterparty */
+            counterparty?: string | null;
+            /** Deal Type */
+            deal_type?: ("single_asset_acquisition" | "development_land" | "adaptive_reuse_conversion" | "public_reit_ma" | "distressed_debt_cmbs") | null;
             /** Hypotheses */
             hypotheses?: components["schemas"]["PromoteHypothesisInput"][];
             /**
@@ -1350,6 +1370,8 @@ export interface components {
             monitor_name?: string | null;
             /** Monitor Query */
             monitor_query?: string | null;
+            /** Monitors */
+            monitors?: components["schemas"]["PromoteMonitorInput"][];
             /** Name */
             name: string;
             /** Public Address */
@@ -1361,8 +1383,14 @@ export interface components {
              * @default false
              */
             register_parallel_monitor: boolean;
+            /** Role */
+            role?: ("equity_buyer" | "lender_note_buyer" | "jv_partner" | "skeptic_short") | null;
+            /** Scale And Basis */
+            scale_and_basis?: string | null;
             /** Slug */
             slug?: string | null;
+            /** Strategy */
+            strategy?: ("core" | "core_plus" | "value_add" | "opportunistic" | "credit_debt") | null;
             /** Submarket */
             submarket?: string | null;
             /** Thesis Summary */
@@ -1670,6 +1698,8 @@ export interface components {
             conviction_score: number;
             /** Deal Name */
             deal_name: string;
+            /** Deal Type */
+            deal_type?: ("single_asset_acquisition" | "development_land" | "adaptive_reuse_conversion" | "public_reit_ma" | "distressed_debt_cmbs") | null;
             /** Market */
             market: string;
             /** Proposed Hypotheses */
@@ -1678,6 +1708,10 @@ export interface components {
             public_citations?: components["schemas"]["PublicCitation"][];
             /** Red Flags */
             red_flags?: components["schemas"]["RedFlagItem"][];
+            /** Role */
+            role?: ("equity_buyer" | "lender_note_buyer" | "jv_partner" | "skeptic_short") | null;
+            /** Strategy */
+            strategy?: ("core" | "core_plus" | "value_add" | "opportunistic" | "credit_debt") | null;
             /** Submarket */
             submarket?: string | null;
             /** Suggested Monitors */
@@ -1693,30 +1727,66 @@ export interface components {
         /**
          * ScreenerRequest
          * @description Request payload for POST /api/screen (strictly public inputs, zero file uploads).
+         *
+         *     Shadowbook screens a specific deal (asset, transaction, and caller role), never a
+         *     whole market, sector, or bare ticker — every field is required except the optional
+         *     deal-specification metadata and public URLs.
          */
         ScreenerRequest: {
             /**
              * Asset Class
-             * @default Multifamily
+             * @description Property type, e.g. Industrial, Multifamily, Self-Storage.
              */
             asset_class: string;
             /**
+             * Counterparty
+             * @description Optional public counterparty (seller, sponsor, borrower, or REIT).
+             */
+            counterparty?: string | null;
+            /**
              * Deal Prompt
-             * @description Public property name, REIT/operator, address, or market opportunity.
+             * @description Specific deal description: property/asset, address or submarket, transaction structure, and counterparty. Not a bare market, sector, or ticker query.
              */
             deal_prompt: string;
-            /** Market */
-            market?: string | null;
+            /**
+             * Deal Type
+             * @description Deal archetype being screened (acquisition, development land, etc.).
+             * @enum {string}
+             */
+            deal_type: "single_asset_acquisition" | "development_land" | "adaptive_reuse_conversion" | "public_reit_ma" | "distressed_debt_cmbs";
+            /**
+             * Market
+             * @description Metro / market, e.g. Austin, TX.
+             */
+            market: string;
             /**
              * Public Urls
              * @description Optional public HTTP/HTTPS URLs to extract (municipal filings, SEC links).
              */
             public_urls?: string[];
             /**
-             * Thesis Angle
-             * @description Optional public investment thesis or risk focus to red-team.
+             * Role
+             * @description The caller's seat in the deal, which orients hypothesis direction.
+             * @default equity_buyer
+             * @enum {string}
              */
-            thesis_angle?: string | null;
+            role: "equity_buyer" | "lender_note_buyer" | "jv_partner" | "skeptic_short";
+            /**
+             * Scale And Basis
+             * @description Optional deal scale and valuation basis, e.g. '$48M / $185 per SF'.
+             */
+            scale_and_basis?: string | null;
+            /**
+             * Strategy
+             * @description Investment strategy mandate (core, value_add, opportunistic, credit_debt...).
+             * @enum {string}
+             */
+            strategy: "core" | "core_plus" | "value_add" | "opportunistic" | "credit_debt";
+            /**
+             * Thesis Angle
+             * @description Public investment thesis or risk angle to red-team.
+             */
+            thesis_angle: string;
         };
         /**
          * SignalFreshnessSummary

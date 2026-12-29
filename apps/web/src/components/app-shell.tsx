@@ -3,7 +3,15 @@
 import { AccessGateControl } from "@/components/access-gate-control";
 import { ScreenerProvider, useScreenerStatus } from "@/components/screener-provider";
 import { cn } from "@/lib/utils";
-import { Activity, BarChart3, Building2, Loader2, Radar, ShieldAlert } from "lucide-react";
+import {
+  Activity,
+  BarChart3,
+  BookOpen,
+  Building2,
+  Loader2,
+  Radar,
+  ShieldAlert,
+} from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type * as React from "react";
@@ -13,6 +21,7 @@ const NAV_ITEMS = [
   { href: "/screen", label: "Red-Team Screener", shortLabel: "Screener", icon: ShieldAlert },
   { href: "/radar", label: "Alt-Data Radar", shortLabel: "Radar", icon: Radar },
   { href: "/evals", label: "Evals & Economics", shortLabel: "Evals", icon: BarChart3 },
+  { href: "/guide", label: "Guide", shortLabel: "Guide", icon: BookOpen },
 ];
 
 const CONTAINER_CLASS = "mx-auto w-full max-w-[1600px] px-4 sm:px-6 lg:px-8";

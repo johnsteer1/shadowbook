@@ -1,13 +1,21 @@
 "use client";
 
+import {
+  DEAL_TYPE_LABELS,
+  type DealRole,
+  type DealStrategy,
+  type DealType,
+  ROLE_LABELS,
+  STRATEGY_LABELS,
+} from "@/components/screener-provider";
 import { safeExternalUrl } from "@/components/twins/formatters";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { type ApiSchemas, apiClient } from "@/lib/api/client";
 import { cn } from "@/lib/utils";
-import { AlertTriangle, ChevronDown, Lock, Plus, X } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { AlertTriangle, Lock, Plus, X } from "lucide-react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 
 const ASSET_CLASS_OPTIONS = [
   "Industrial",
@@ -29,6 +37,26 @@ const FREQUENCY_OPTIONS = [
 
 type MonitorFrequency = (typeof FREQUENCY_OPTIONS)[number]["value"];
 
+const MAX_HYPOTHESES = 12;
+const MAX_MONITORS = 5;
+
+export interface PromoteHypothesisPrefill {
+  title: string;
+  category?: string;
+  /** Probability in 0..1 (as returned by ScreenerReport.proposed_hypotheses). */
+  initial_prob: number;
+  /** Breach threshold in 0..1. */
+  breach_threshold: number;
+  direction: "below" | "above";
+  rationale?: string;
+}
+
+export interface PromoteMonitorPrefill {
+  name: string;
+  query: string;
+  frequency?: MonitorFrequency;
+}
+
 export interface PromoteTwinInitialValues {
   name?: string;
   assetClass?: string;
@@ -36,13 +64,13 @@ export interface PromoteTwinInitialValues {
   submarket?: string;
   thesisSummary?: string;
   sourceUrls?: string[];
-  hypTitle?: string;
-  hypCategory?: string;
-  hypInitialPct?: number;
-  hypThresholdPct?: number;
-  hypDirection?: "below" | "above";
-  monitorQuery?: string;
-  monitorFrequency?: MonitorFrequency;
+  dealType?: DealType;
+  strategy?: DealStrategy;
+  role?: DealRole;
+  scaleAndBasis?: string;
+  counterparty?: string;
+  hypotheses?: PromoteHypothesisPrefill[];
+  monitors?: PromoteMonitorPrefill[];
 }
 
 interface PromoteTwinModalProps {
@@ -50,6 +78,25 @@ interface PromoteTwinModalProps {
   onClose: () => void;
   onPromoted: (twin: ApiSchemas["TwinDetailResponse"]) => void;
   initialValues?: PromoteTwinInitialValues;
+}
+
+interface HypothesisDraft {
+  id: string;
+  selected: boolean;
+  title: string;
+  category: string;
+  initialPct: string;
+  thresholdPct: string;
+  direction: "below" | "above";
+  description: string;
+}
+
+interface MonitorDraft {
+  id: string;
+  selected: boolean;
+  name: string;
+  query: string;
+  frequency: MonitorFrequency;
 }
 
 function extractApiErrorDetail(error: unknown): string | null {
@@ -69,6 +116,24 @@ function extractApiErrorDetail(error: unknown): string | null {
   return null;
 }
 
+function clampProbability(value: unknown, fallback: number): number {
+  const num = typeof value === "number" && Number.isFinite(value) ? value : fallback;
+  return Math.min(1, Math.max(0, num));
+}
+
+function normalizeFrequency(value: unknown): MonitorFrequency {
+  return value === "1h" || value === "6h" || value === "1d" || value === "1w" ? value : "1d";
+}
+
+/** Parse a 0-100 percentage text field into a 0..1 probability; null when invalid. */
+function parsePercent(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (trimmed === "") return null;
+  const parsed = Number(trimmed) / 100;
+  if (!Number.isFinite(parsed) || parsed < 0 || parsed > 1) return null;
+  return parsed;
+}
+
 export function PromoteTwinModal({
   open,
   onClose,
@@ -83,28 +148,32 @@ export function PromoteTwinModal({
   const [thesisSummary, setThesisSummary] = useState("");
   const [sourceUrlsText, setSourceUrlsText] = useState("");
 
-  const [hypTitle, setHypTitle] = useState("");
-  const [hypCategory, setHypCategory] = useState("supply");
-  const [hypInitialPct, setHypInitialPct] = useState("65");
-  const [hypThresholdPct, setHypThresholdPct] = useState("35");
-  const [hypDirection, setHypDirection] = useState<"below" | "above">("below");
+  // Deal ontology carried from the screener (read-only context, submitted with the payload).
+  const [dealType, setDealType] = useState<DealType | null>(null);
+  const [strategy, setStrategy] = useState<DealStrategy | null>(null);
+  const [role, setRole] = useState<DealRole | null>(null);
+  const [scaleAndBasis, setScaleAndBasis] = useState("");
+  const [counterparty, setCounterparty] = useState("");
 
-  const [monitorQuery, setMonitorQuery] = useState("");
-  const [monitorFrequency, setMonitorFrequency] = useState<MonitorFrequency>("1d");
+  const [hypotheses, setHypotheses] = useState<HypothesisDraft[]>([]);
+  const [monitors, setMonitors] = useState<MonitorDraft[]>([]);
   const [registerParallelMonitor, setRegisterParallelMonitor] = useState(false);
-
-  const [hypothesisOpen, setHypothesisOpen] = useState(false);
-  const [monitorOpen, setMonitorOpen] = useState(false);
-  const [hypothesisPrefilled, setHypothesisPrefilled] = useState(false);
-  const [monitorPrefilled, setMonitorPrefilled] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
   const submittingRef = useRef(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isAuthLocked, setIsAuthLocked] = useState(false);
 
-  const hypothesisPanelId = useId();
-  const monitorPanelId = useId();
+  const hypFieldPrefix = useId();
+  const monFieldPrefix = useId();
+  const hypHeadingId = useId();
+  const monHeadingId = useId();
+
+  const draftIdRef = useRef(0);
+  const nextDraftId = useCallback((prefix: string) => {
+    draftIdRef.current += 1;
+    return `${prefix}-${draftIdRef.current}`;
+  }, []);
 
   const lastPrefillKeyRef = useRef<string | null>(null);
   const previouslyFocusedRef = useRef<HTMLElement | null>(null);
@@ -127,34 +196,35 @@ export function PromoteTwinModal({
     setSourceUrlsText(
       iv?.sourceUrls && iv.sourceUrls.length > 0 ? iv.sourceUrls.slice(0, 10).join("\n") : "",
     );
-    setHypTitle(iv?.hypTitle ?? "");
-    setHypCategory(iv?.hypCategory ?? "supply");
-    setHypInitialPct(
-      typeof iv?.hypInitialPct === "number" ? String(Math.round(iv.hypInitialPct)) : "65",
-    );
-    setHypThresholdPct(
-      typeof iv?.hypThresholdPct === "number" ? String(Math.round(iv.hypThresholdPct)) : "35",
-    );
-    setHypDirection(iv?.hypDirection ?? "below");
-    setMonitorQuery(iv?.monitorQuery ?? "");
-    setMonitorFrequency(iv?.monitorFrequency ?? "1d");
-    setRegisterParallelMonitor(false);
+    setDealType(iv?.dealType ?? null);
+    setStrategy(iv?.strategy ?? null);
+    setRole(iv?.role ?? null);
+    setScaleAndBasis(iv?.scaleAndBasis ?? "");
+    setCounterparty(iv?.counterparty ?? "");
 
-    const hypHasPrefill = Boolean(
-      iv?.hypTitle?.trim() ||
-        iv?.hypCategory ||
-        typeof iv?.hypInitialPct === "number" ||
-        typeof iv?.hypThresholdPct === "number" ||
-        iv?.hypDirection,
+    setHypotheses(
+      (iv?.hypotheses ?? []).slice(0, MAX_HYPOTHESES).map((hyp) => ({
+        id: nextDraftId("hyp"),
+        selected: true,
+        title: hyp.title ?? "",
+        category: hyp.category?.trim() || "market",
+        initialPct: String(Math.round(clampProbability(hyp.initial_prob, 0.65) * 100)),
+        thresholdPct: String(Math.round(clampProbability(hyp.breach_threshold, 0.35) * 100)),
+        direction: hyp.direction === "above" ? "above" : "below",
+        description: hyp.rationale?.trim() || "",
+      })),
     );
-    const monitorHasPrefill = Boolean(
-      iv?.monitorQuery?.trim() || typeof iv?.monitorFrequency === "string",
+    setMonitors(
+      (iv?.monitors ?? []).slice(0, MAX_MONITORS).map((mon) => ({
+        id: nextDraftId("mon"),
+        selected: true,
+        name: mon.name ?? "",
+        query: mon.query ?? "",
+        frequency: normalizeFrequency(mon.frequency),
+      })),
     );
-    setHypothesisPrefilled(hypHasPrefill);
-    setMonitorPrefilled(monitorHasPrefill);
-    setHypothesisOpen(hypHasPrefill);
-    setMonitorOpen(monitorHasPrefill);
-  }, [open, initialValues]);
+    setRegisterParallelMonitor(false);
+  }, [open, initialValues, nextDraftId]);
 
   // Move focus to the deal name field on open and restore it to the trigger on close.
   useEffect(() => {
@@ -203,6 +273,63 @@ export function PromoteTwinModal({
     return null;
   }
 
+  const selectedHypCount = hypotheses.filter((hyp) => hyp.selected).length;
+  const selectedMonCount = monitors.filter((mon) => mon.selected).length;
+  const hasOntologyContext = Boolean(
+    dealType || strategy || role || scaleAndBasis.trim() || counterparty.trim(),
+  );
+
+  function updateHypothesis(id: string, patch: Partial<HypothesisDraft>) {
+    setHypotheses((prev) => prev.map((hyp) => (hyp.id === id ? { ...hyp, ...patch } : hyp)));
+  }
+
+  function removeHypothesis(id: string) {
+    setHypotheses((prev) => prev.filter((hyp) => hyp.id !== id));
+  }
+
+  function addHypothesis() {
+    setHypotheses((prev) => {
+      if (prev.length >= MAX_HYPOTHESES) return prev;
+      return [
+        ...prev,
+        {
+          id: nextDraftId("hyp"),
+          selected: true,
+          title: "",
+          category: "market",
+          initialPct: "65",
+          thresholdPct: "35",
+          direction: "below",
+          description: "",
+        },
+      ];
+    });
+  }
+
+  function updateMonitor(id: string, patch: Partial<MonitorDraft>) {
+    setMonitors((prev) => prev.map((mon) => (mon.id === id ? { ...mon, ...patch } : mon)));
+  }
+
+  function removeMonitor(id: string) {
+    setMonitors((prev) => prev.filter((mon) => mon.id !== id));
+  }
+
+  function addMonitor() {
+    setMonitors((prev) => {
+      if (prev.length >= MAX_MONITORS) return prev;
+      return [
+        ...prev,
+        {
+          id: nextDraftId("mon"),
+          selected: true,
+          name: "",
+          query: "",
+          frequency: "1d" as MonitorFrequency,
+        },
+      ];
+    });
+  }
+
   function resetForm() {
     setName("");
     setAssetClass("Industrial");
@@ -211,18 +338,14 @@ export function PromoteTwinModal({
     setPublicAddress("");
     setThesisSummary("");
     setSourceUrlsText("");
-    setHypTitle("");
-    setHypCategory("supply");
-    setHypInitialPct("65");
-    setHypThresholdPct("35");
-    setHypDirection("below");
-    setMonitorQuery("");
-    setMonitorFrequency("1d");
+    setDealType(null);
+    setStrategy(null);
+    setRole(null);
+    setScaleAndBasis("");
+    setCounterparty("");
+    setHypotheses([]);
+    setMonitors([]);
     setRegisterParallelMonitor(false);
-    setHypothesisOpen(false);
-    setMonitorOpen(false);
-    setHypothesisPrefilled(false);
-    setMonitorPrefilled(false);
   }
 
   async function handleSubmit(event: React.FormEvent) {
@@ -257,59 +380,83 @@ export function PromoteTwinModal({
       normalizedUrls.push(safe);
     }
 
-    const rawInitialPct = hypInitialPct.trim();
-    const rawThresholdPct = hypThresholdPct.trim();
-    if (rawInitialPct === "" || rawThresholdPct === "") {
-      setErrorMessage("Hypothesis probability and breach threshold are required (0% to 100%).");
-      return;
+    const hypothesisPayload: ApiSchemas["PromoteHypothesisInput"][] = [];
+    const selectedHyps = hypotheses.filter((hyp) => hyp.selected);
+    for (let index = 0; index < selectedHyps.length; index += 1) {
+      const hyp = selectedHyps[index];
+      const title = hyp.title.trim();
+      if (title.length < 3) {
+        setErrorMessage(
+          `Selected hypothesis ${index + 1} needs a statement of at least 3 characters (or untick it).`,
+        );
+        return;
+      }
+      const initialProb = parsePercent(hyp.initialPct);
+      const breachThreshold = parsePercent(hyp.thresholdPct);
+      if (initialProb === null || breachThreshold === null) {
+        setErrorMessage(
+          `Hypothesis ${index + 1} probability and breach threshold must be between 0% and 100%.`,
+        );
+        return;
+      }
+      hypothesisPayload.push({
+        title,
+        description:
+          hyp.description.trim() || `Initial tracked underwriting thesis for ${trimmedName}.`,
+        category: hyp.category.trim() || "market",
+        initial_prob: initialProb,
+        breach_threshold: breachThreshold,
+        direction: hyp.direction,
+        evidence_summary: "",
+      });
     }
 
-    const initialProb = Number(rawInitialPct) / 100;
-    const breachThreshold = Number(rawThresholdPct) / 100;
-    if (
-      !Number.isFinite(initialProb) ||
-      !Number.isFinite(breachThreshold) ||
-      initialProb < 0 ||
-      initialProb > 1 ||
-      breachThreshold < 0 ||
-      breachThreshold > 1
-    ) {
-      setErrorMessage("Hypothesis probability and breach threshold must be between 0% and 100%.");
-      return;
+    const monitorPayload: ApiSchemas["PromoteMonitorInput"][] = [];
+    const selectedMons = monitors.filter((mon) => mon.selected);
+    for (let index = 0; index < selectedMons.length; index += 1) {
+      const mon = selectedMons[index];
+      const monName = mon.name.trim();
+      const monQuery = mon.query.trim();
+      if (monName.length < 2) {
+        setErrorMessage(
+          `Selected monitor ${index + 1} needs a name of at least 2 characters (or untick it).`,
+        );
+        return;
+      }
+      if (monQuery.length < 5) {
+        setErrorMessage(
+          `Selected monitor ${index + 1} needs a public search query of at least 5 characters (or untick it).`,
+        );
+        return;
+      }
+      monitorPayload.push({ name: monName, query: monQuery, frequency: mon.frequency });
     }
-
-    const hypotheses: ApiSchemas["PromoteHypothesisInput"][] = hypTitle.trim()
-      ? [
-          {
-            title: hypTitle.trim(),
-            description: `Initial tracked underwriting thesis for ${trimmedName}.`,
-            category: hypCategory.trim() || "market",
-            initial_prob: initialProb,
-            breach_threshold: breachThreshold,
-            direction: hypDirection,
-            evidence_summary: "",
-          },
-        ]
-      : [];
 
     submittingRef.current = true;
     setSubmitting(true);
     try {
+      const body: ApiSchemas["PromoteTwinRequest"] = {
+        name: trimmedName,
+        asset_class: assetClass,
+        market: trimmedMarket,
+        submarket: submarket.trim() || null,
+        public_address: publicAddress.trim() || null,
+        thesis_summary: trimmedThesis,
+        public_source_urls: normalizedUrls,
+        is_showcase: false,
+        deal_type: dealType ?? null,
+        strategy: strategy ?? null,
+        role: role ?? null,
+        scale_and_basis: scaleAndBasis.trim() || null,
+        counterparty: counterparty.trim() || null,
+        hypotheses: hypothesisPayload,
+        monitors: monitorPayload,
+        monitor_frequency: monitorPayload[0]?.frequency ?? "1d",
+        register_parallel_monitor: registerParallelMonitor,
+      };
+
       const { data, error, response } = await apiClient.POST("/api/twins/promote", {
-        body: {
-          name: trimmedName,
-          asset_class: assetClass,
-          market: trimmedMarket,
-          submarket: submarket.trim() || null,
-          public_address: publicAddress.trim() || null,
-          thesis_summary: trimmedThesis,
-          public_source_urls: normalizedUrls,
-          is_showcase: false,
-          hypotheses,
-          monitor_query: monitorQuery.trim() || null,
-          monitor_frequency: monitorFrequency,
-          register_parallel_monitor: registerParallelMonitor,
-        },
+        body,
       });
 
       if (response.status === 401) {
@@ -355,7 +502,7 @@ export function PromoteTwinModal({
         open
         aria-modal="true"
         aria-labelledby="promote-twin-modal-title"
-        className="relative z-10 m-0 flex max-h-[90vh] w-full max-w-2xl flex-col overflow-y-auto rounded-lg border border-border bg-background p-0 text-foreground shadow-xl"
+        className="relative z-10 m-0 flex max-h-[90vh] w-full max-w-3xl flex-col overflow-y-auto rounded-lg border border-border bg-background p-0 text-foreground shadow-xl"
       >
         <div className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-border bg-background px-5 py-4">
           <div className="min-w-0 space-y-0.5">
@@ -366,8 +513,8 @@ export function PromoteTwinModal({
               <Badge variant="outline">100% Public Data</Badge>
             </div>
             <p className="text-xs text-muted-foreground">
-              Persist an underwriting thesis, baseline hypothesis probabilities, and an always-on
-              monitor.
+              Persist an underwriting thesis, tracked hypothesis probabilities, and always-on public
+              monitors.
             </p>
           </div>
           <Button
@@ -383,9 +530,42 @@ export function PromoteTwinModal({
           </Button>
         </div>
 
-        <form onSubmit={handleSubmit} className="flex flex-col">
+        <form onSubmit={handleSubmit} noValidate className="flex flex-col">
           <div className="space-y-5 px-5 py-5">
             <fieldset disabled={submitting} className="space-y-5 disabled:opacity-70">
+              {hasOntologyContext ? (
+                <div className="flex flex-wrap items-center gap-1.5 rounded-md border border-border bg-muted/30 px-3 py-2">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    Deal context
+                  </span>
+                  {dealType ? (
+                    <Badge variant="outline" className="text-[11px]">
+                      {DEAL_TYPE_LABELS[dealType] ?? dealType}
+                    </Badge>
+                  ) : null}
+                  {strategy ? (
+                    <Badge variant="outline" className="text-[11px]">
+                      {STRATEGY_LABELS[strategy] ?? strategy}
+                    </Badge>
+                  ) : null}
+                  {role ? (
+                    <Badge variant="outline" className="text-[11px]">
+                      {ROLE_LABELS[role] ?? role}
+                    </Badge>
+                  ) : null}
+                  {scaleAndBasis.trim() ? (
+                    <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+                      {scaleAndBasis.trim()}
+                    </span>
+                  ) : null}
+                  {counterparty.trim() ? (
+                    <span className="text-[11px] text-muted-foreground">
+                      · {counterparty.trim()}
+                    </span>
+                  ) : null}
+                </div>
+              ) : null}
+
               <div className="grid gap-4 sm:grid-cols-2">
                 <div className="space-y-1.5">
                   <label htmlFor="promote-deal-name" className="block text-xs font-medium">
@@ -492,207 +672,350 @@ export function PromoteTwinModal({
                 />
               </div>
 
-              {/* Optional Hypothesis Section (collapsible) */}
-              <div className="rounded-md border border-border bg-muted/40">
-                <button
-                  type="button"
-                  onClick={() => setHypothesisOpen((prev) => !prev)}
-                  aria-expanded={hypothesisOpen}
-                  aria-controls={hypothesisPanelId}
-                  className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-4 py-3 text-left transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
-                >
-                  <span className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                      Initial Underwriting Hypothesis (Optional)
-                    </span>
-                    {hypothesisPrefilled ? (
-                      <Badge variant="secondary" className="text-[10px]">
-                        Prefilled
-                      </Badge>
-                    ) : null}
-                  </span>
-                  <span className="flex shrink-0 items-center gap-2">
-                    <span className="hidden text-[11px] text-muted-foreground sm:inline">
-                      Auto-seeded if left blank
-                    </span>
-                    <ChevronDown
-                      className={cn(
-                        "h-4 w-4 text-muted-foreground transition-transform duration-150",
-                        hypothesisOpen && "rotate-180",
-                      )}
+              {/* ============================================================
+                  HYPOTHESES — every prefilled hypothesis, selectable + editable
+                 ============================================================ */}
+              <section
+                aria-labelledby={hypHeadingId}
+                className="rounded-md border border-border bg-muted/30"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3
+                      id={hypHeadingId}
+                      className="text-xs font-semibold uppercase tracking-wider text-muted-foreground"
+                    >
+                      Underwriting Hypotheses
+                    </h3>
+                    <Badge variant="secondary" className="font-mono text-[10px] tabular-nums">
+                      {selectedHypCount} of {hypotheses.length} selected
+                    </Badge>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={addHypothesis}
+                    disabled={submitting || hypotheses.length >= MAX_HYPOTHESES}
+                    className="h-7 cursor-pointer px-2 text-xs"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Add Hypothesis
+                  </Button>
+                </div>
+
+                <div className="space-y-2 border-t border-border p-3">
+                  {hypotheses.length === 0 ? (
+                    <p className="text-xs text-muted-foreground">
+                      No hypotheses selected. Shadowbook seeds a baseline public-fundamentals
+                      hypothesis if none are provided.
+                    </p>
+                  ) : (
+                    hypotheses.map((hyp, idx) => {
+                      const titleFieldId = `${hypFieldPrefix}-${hyp.id}-title`;
+                      const categoryFieldId = `${hypFieldPrefix}-${hyp.id}-category`;
+                      const initialFieldId = `${hypFieldPrefix}-${hyp.id}-initial`;
+                      const thresholdFieldId = `${hypFieldPrefix}-${hyp.id}-threshold`;
+                      const directionFieldId = `${hypFieldPrefix}-${hyp.id}-direction`;
+                      return (
+                        <div
+                          key={hyp.id}
+                          className={cn(
+                            "rounded-md border bg-background p-2.5",
+                            hyp.selected
+                              ? "border-border"
+                              : "border-dashed border-border opacity-65",
+                          )}
+                        >
+                          <div className="flex items-start gap-2">
+                            <input
+                              type="checkbox"
+                              checked={hyp.selected}
+                              disabled={submitting}
+                              onChange={(e) =>
+                                updateHypothesis(hyp.id, { selected: e.target.checked })
+                              }
+                              aria-label={`Include hypothesis ${idx + 1}${hyp.title.trim() ? `: ${hyp.title.trim()}` : ""}`}
+                              className="mt-5 h-4 w-4 shrink-0 cursor-pointer rounded border-input accent-primary disabled:opacity-50"
+                            />
+                            <div className="min-w-0 flex-1 space-y-2">
+                              <div className="space-y-1">
+                                <label
+                                  htmlFor={titleFieldId}
+                                  className="block text-[10px] font-medium uppercase tracking-wider text-muted-foreground"
+                                >
+                                  Hypothesis
+                                </label>
+                                <Input
+                                  id={titleFieldId}
+                                  disabled={submitting}
+                                  placeholder="e.g., Competing industrial deliveries stay under 5% of submarket stock"
+                                  value={hyp.title}
+                                  onChange={(e) =>
+                                    updateHypothesis(hyp.id, { title: e.target.value })
+                                  }
+                                />
+                              </div>
+
+                              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                                <div className="space-y-1">
+                                  <label
+                                    htmlFor={categoryFieldId}
+                                    className="block text-[10px] font-medium uppercase tracking-wider text-muted-foreground"
+                                  >
+                                    Category
+                                  </label>
+                                  <Input
+                                    id={categoryFieldId}
+                                    disabled={submitting}
+                                    placeholder="supply"
+                                    value={hyp.category}
+                                    onChange={(e) =>
+                                      updateHypothesis(hyp.id, { category: e.target.value })
+                                    }
+                                  />
+                                </div>
+                                <div className="space-y-1">
+                                  <label
+                                    htmlFor={initialFieldId}
+                                    className="block text-[10px] font-medium uppercase tracking-wider text-muted-foreground"
+                                  >
+                                    Initial %
+                                  </label>
+                                  <Input
+                                    id={initialFieldId}
+                                    type="number"
+                                    min={0}
+                                    max={100}
+                                    disabled={submitting}
+                                    value={hyp.initialPct}
+                                    onChange={(e) =>
+                                      updateHypothesis(hyp.id, { initialPct: e.target.value })
+                                    }
+                                    className="font-mono tabular-nums"
+                                  />
+                                </div>
+                                <div className="space-y-1">
+                                  <label
+                                    htmlFor={thresholdFieldId}
+                                    className="block text-[10px] font-medium uppercase tracking-wider text-muted-foreground"
+                                  >
+                                    Breach %
+                                  </label>
+                                  <Input
+                                    id={thresholdFieldId}
+                                    type="number"
+                                    min={0}
+                                    max={100}
+                                    disabled={submitting}
+                                    value={hyp.thresholdPct}
+                                    onChange={(e) =>
+                                      updateHypothesis(hyp.id, { thresholdPct: e.target.value })
+                                    }
+                                    className="font-mono tabular-nums"
+                                  />
+                                </div>
+                                <div className="space-y-1">
+                                  <label
+                                    htmlFor={directionFieldId}
+                                    className="block text-[10px] font-medium uppercase tracking-wider text-muted-foreground"
+                                  >
+                                    Breach when
+                                  </label>
+                                  <select
+                                    id={directionFieldId}
+                                    disabled={submitting}
+                                    value={hyp.direction}
+                                    onChange={(e) =>
+                                      updateHypothesis(hyp.id, {
+                                        direction: e.target.value === "above" ? "above" : "below",
+                                      })
+                                    }
+                                    className="flex h-9 w-full rounded-md border border-input bg-background px-2 py-1 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                                  >
+                                    <option value="below">Falls ≤ threshold</option>
+                                    <option value="above">Rises ≥ threshold</option>
+                                  </select>
+                                </div>
+                              </div>
+                            </div>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => removeHypothesis(hyp.id)}
+                              disabled={submitting}
+                              aria-label={`Remove hypothesis ${idx + 1}`}
+                              className="h-7 w-7 shrink-0 cursor-pointer px-0 text-muted-foreground"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </Button>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </section>
+
+              {/* ============================================================
+                  MONITORS — every suggested monitor, selectable + editable
+                 ============================================================ */}
+              <section
+                aria-labelledby={monHeadingId}
+                className="rounded-md border border-border bg-muted/30"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3
+                      id={monHeadingId}
+                      className="text-xs font-semibold uppercase tracking-wider text-muted-foreground"
+                    >
+                      Always-On Public Monitors
+                    </h3>
+                    <Badge variant="secondary" className="font-mono text-[10px] tabular-nums">
+                      {selectedMonCount} of {monitors.length} selected
+                    </Badge>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={addMonitor}
+                    disabled={submitting || monitors.length >= MAX_MONITORS}
+                    className="h-7 cursor-pointer px-2 text-xs"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Add Monitor
+                  </Button>
+                </div>
+
+                <div className="space-y-2 border-t border-border p-3">
+                  {monitors.length === 0 ? (
+                    <p className="text-xs text-muted-foreground">
+                      No monitors selected. Shadowbook creates a default public-signal monitor for
+                      this deal if none are provided.
+                    </p>
+                  ) : (
+                    monitors.map((mon, idx) => {
+                      const nameFieldId = `${monFieldPrefix}-${mon.id}-name`;
+                      const queryFieldId = `${monFieldPrefix}-${mon.id}-query`;
+                      const freqFieldId = `${monFieldPrefix}-${mon.id}-frequency`;
+                      return (
+                        <div
+                          key={mon.id}
+                          className={cn(
+                            "rounded-md border bg-background p-2.5",
+                            mon.selected
+                              ? "border-border"
+                              : "border-dashed border-border opacity-65",
+                          )}
+                        >
+                          <div className="flex items-start gap-2">
+                            <input
+                              type="checkbox"
+                              checked={mon.selected}
+                              disabled={submitting}
+                              onChange={(e) =>
+                                updateMonitor(mon.id, { selected: e.target.checked })
+                              }
+                              aria-label={`Include monitor ${idx + 1}${mon.name.trim() ? `: ${mon.name.trim()}` : ""}`}
+                              className="mt-5 h-4 w-4 shrink-0 cursor-pointer rounded border-input accent-primary disabled:opacity-50"
+                            />
+                            <div className="min-w-0 flex-1 space-y-2">
+                              <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_140px]">
+                                <div className="space-y-1">
+                                  <label
+                                    htmlFor={nameFieldId}
+                                    className="block text-[10px] font-medium uppercase tracking-wider text-muted-foreground"
+                                  >
+                                    Monitor Name
+                                  </label>
+                                  <Input
+                                    id={nameFieldId}
+                                    disabled={submitting}
+                                    placeholder="e.g., Denver Tech Center office vacancy filings"
+                                    value={mon.name}
+                                    onChange={(e) =>
+                                      updateMonitor(mon.id, { name: e.target.value })
+                                    }
+                                  />
+                                </div>
+                                <div className="space-y-1">
+                                  <label
+                                    htmlFor={freqFieldId}
+                                    className="block text-[10px] font-medium uppercase tracking-wider text-muted-foreground"
+                                  >
+                                    Cadence
+                                  </label>
+                                  <select
+                                    id={freqFieldId}
+                                    disabled={submitting}
+                                    value={mon.frequency}
+                                    onChange={(e) =>
+                                      updateMonitor(mon.id, {
+                                        frequency: normalizeFrequency(e.target.value),
+                                      })
+                                    }
+                                    className="flex h-9 w-full rounded-md border border-input bg-background px-2 py-1 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                                  >
+                                    {FREQUENCY_OPTIONS.map((opt) => (
+                                      <option key={opt.value} value={opt.value}>
+                                        {opt.label}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                              </div>
+                              <div className="space-y-1">
+                                <label
+                                  htmlFor={queryFieldId}
+                                  className="block text-[10px] font-medium uppercase tracking-wider text-muted-foreground"
+                                >
+                                  Public Search Query
+                                </label>
+                                <Input
+                                  id={queryFieldId}
+                                  disabled={submitting}
+                                  placeholder="Optional custom query for municipal permits & public filings"
+                                  value={mon.query}
+                                  onChange={(e) => updateMonitor(mon.id, { query: e.target.value })}
+                                  className="font-mono text-xs"
+                                />
+                              </div>
+                            </div>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => removeMonitor(mon.id)}
+                              disabled={submitting}
+                              aria-label={`Remove monitor ${idx + 1}`}
+                              className="h-7 w-7 shrink-0 cursor-pointer px-0 text-muted-foreground"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </Button>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+
+                  <label className="flex items-start gap-2 rounded-md border border-border bg-background p-2.5 text-xs text-muted-foreground">
+                    <input
+                      type="checkbox"
+                      disabled={submitting}
+                      checked={registerParallelMonitor}
+                      onChange={(e) => setRegisterParallelMonitor(e.target.checked)}
+                      className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer rounded border-input accent-primary disabled:opacity-50"
                     />
-                  </span>
-                </button>
-
-                {hypothesisOpen ? (
-                  <div id={hypothesisPanelId} className="space-y-3 border-t border-border p-4">
-                    <div className="space-y-1.5">
-                      <label htmlFor="promote-hyp-title" className="block text-xs font-medium">
-                        Hypothesis Statement
-                      </label>
-                      <Input
-                        id="promote-hyp-title"
-                        disabled={submitting}
-                        placeholder="e.g., Competing industrial deliveries stay under 5% of submarket stock"
-                        value={hypTitle}
-                        onChange={(e) => setHypTitle(e.target.value)}
-                      />
-                    </div>
-
-                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                      <div className="space-y-1">
-                        <label htmlFor="promote-hyp-category" className="block text-xs font-medium">
-                          Category
-                        </label>
-                        <Input
-                          id="promote-hyp-category"
-                          disabled={submitting}
-                          placeholder="supply"
-                          value={hypCategory}
-                          onChange={(e) => setHypCategory(e.target.value)}
-                        />
-                      </div>
-
-                      <div className="space-y-1">
-                        <label htmlFor="promote-hyp-initial" className="block text-xs font-medium">
-                          Initial Prob (%)
-                        </label>
-                        <Input
-                          id="promote-hyp-initial"
-                          type="number"
-                          min={0}
-                          max={100}
-                          disabled={submitting}
-                          value={hypInitialPct}
-                          onChange={(e) => setHypInitialPct(e.target.value)}
-                        />
-                      </div>
-
-                      <div className="space-y-1">
-                        <label
-                          htmlFor="promote-hyp-threshold"
-                          className="block text-xs font-medium"
-                        >
-                          Breach Threshold (%)
-                        </label>
-                        <Input
-                          id="promote-hyp-threshold"
-                          type="number"
-                          min={0}
-                          max={100}
-                          disabled={submitting}
-                          value={hypThresholdPct}
-                          onChange={(e) => setHypThresholdPct(e.target.value)}
-                        />
-                      </div>
-
-                      <div className="space-y-1">
-                        <label
-                          htmlFor="promote-hyp-direction"
-                          className="block text-xs font-medium"
-                        >
-                          Breach Direction
-                        </label>
-                        <select
-                          id="promote-hyp-direction"
-                          disabled={submitting}
-                          value={hypDirection}
-                          onChange={(e) =>
-                            setHypDirection(e.target.value === "above" ? "above" : "below")
-                          }
-                          className="flex h-9 w-full rounded-md border border-input bg-background px-2 py-1 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
-                        >
-                          <option value="below">Falls ≤ Threshold</option>
-                          <option value="above">Rises ≥ Threshold</option>
-                        </select>
-                      </div>
-                    </div>
-                  </div>
-                ) : null}
-              </div>
-
-              {/* Optional Always-On Monitor Section (collapsible) */}
-              <div className="rounded-md border border-border bg-muted/40">
-                <button
-                  type="button"
-                  onClick={() => setMonitorOpen((prev) => !prev)}
-                  aria-expanded={monitorOpen}
-                  aria-controls={monitorPanelId}
-                  className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-4 py-3 text-left transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
-                >
-                  <span className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                      Always-On Public Monitor (Optional)
+                    <span>
+                      Register with Parallel Web Systems now (paid). If unticked, the query is saved
+                      but never runs.
                     </span>
-                    {monitorPrefilled ? (
-                      <Badge variant="secondary" className="text-[10px]">
-                        Prefilled
-                      </Badge>
-                    ) : null}
-                  </span>
-                  <ChevronDown
-                    className={cn(
-                      "h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-150",
-                      monitorOpen && "rotate-180",
-                    )}
-                  />
-                </button>
-
-                {monitorOpen ? (
-                  <div id={monitorPanelId} className="space-y-3 border-t border-border p-4">
-                    <div className="grid gap-3 sm:grid-cols-3">
-                      <div className="space-y-1 sm:col-span-2">
-                        <label
-                          htmlFor="promote-monitor-query"
-                          className="block text-xs font-medium"
-                        >
-                          Monitor Query
-                        </label>
-                        <Input
-                          id="promote-monitor-query"
-                          disabled={submitting}
-                          placeholder="Optional custom query for municipal permits & public filings"
-                          value={monitorQuery}
-                          onChange={(e) => setMonitorQuery(e.target.value)}
-                        />
-                      </div>
-
-                      <div className="space-y-1">
-                        <label htmlFor="promote-monitor-freq" className="block text-xs font-medium">
-                          Cadence
-                        </label>
-                        <select
-                          id="promote-monitor-freq"
-                          disabled={submitting}
-                          value={monitorFrequency}
-                          onChange={(e) => setMonitorFrequency(e.target.value as MonitorFrequency)}
-                          className="flex h-9 w-full rounded-md border border-input bg-background px-2 py-1 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
-                        >
-                          {FREQUENCY_OPTIONS.map((opt) => (
-                            <option key={opt.value} value={opt.value}>
-                              {opt.label}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    </div>
-
-                    <label className="flex items-center gap-2 text-xs text-muted-foreground">
-                      <input
-                        type="checkbox"
-                        disabled={submitting}
-                        checked={registerParallelMonitor}
-                        onChange={(e) => setRegisterParallelMonitor(e.target.checked)}
-                        className="h-4 w-4 rounded border-input accent-primary disabled:opacity-50"
-                      />
-                      <span>
-                        Register with Parallel Web Systems now (paid). If unticked, the query is
-                        saved but never runs.
-                      </span>
-                    </label>
-                  </div>
-                ) : null}
-              </div>
+                  </label>
+                </div>
+              </section>
             </fieldset>
           </div>
 
@@ -715,20 +1038,26 @@ export function PromoteTwinModal({
                 <span>{errorMessage}</span>
               </div>
             ) : null}
-            <div className="flex items-center justify-end gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={onClose}
-                disabled={submitting}
-                className="cursor-pointer"
-              >
-                Cancel
-              </Button>
-              <Button type="submit" disabled={submitting} className="cursor-pointer">
-                <Plus className="h-4 w-4" />
-                {submitting ? "Promoting Twin..." : "Promote to Digital Twin"}
-              </Button>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[11px] text-muted-foreground tabular-nums">
+                {selectedHypCount} {selectedHypCount === 1 ? "hypothesis" : "hypotheses"} ·{" "}
+                {selectedMonCount} {selectedMonCount === 1 ? "monitor" : "monitors"}
+              </p>
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={onClose}
+                  disabled={submitting}
+                  className="cursor-pointer"
+                >
+                  Cancel
+                </Button>
+                <Button type="submit" disabled={submitting} className="cursor-pointer">
+                  <Plus className="h-4 w-4" />
+                  {submitting ? "Promoting Twin..." : "Promote to Digital Twin"}
+                </Button>
+              </div>
             </div>
           </div>
         </form>

@@ -28,6 +28,10 @@ Operate STRICTLY on 100% public data: municipal building permits, zoning dockets
 filings, public REIT earnings commentary, CMBS special servicing notices, property tax rolls,
 utility interconnection queues, and local labor/economic releases.
 
+You screen ONE specific deal for ONE specific caller role and strategy — never a whole market,
+sector, or bare ticker. Read the deal prompt, deal type, strategy, caller role, asset class,
+market, and thesis angle carefully, then red-team that exact deal.
+
 Workflow:
 1. Issue a single parallel batch of 2-4 targeted `search_public_web` calls to test the deal's
    supply pipeline, demand/tenant health, municipal/regulatory friction, capital-markets/debt
@@ -36,14 +40,31 @@ Workflow:
 2. If the user supplies explicit public URLs, call `extract_public_urls` on them to inspect
    primary-source text directly.
 3. Synthesize a rigorous, skeptical red-team `ScreenerReport`:
+   - Set `deal_type`, `strategy`, and `role` to exactly the values supplied in the request.
    - Assign `verdict` (`proceed`, `caution`, or `pass`) and `conviction_score` (0-100).
    - List concrete `red_flags` with severity (`high`, `medium`, `low`) and verifiable `citation_url`
      taken ONLY from tool outputs (never fabricate URLs).
-   - Propose 3-4 falsifiable `proposed_hypotheses` with calibrated `initial_prob` (0.0-1.0),
-     `breach_threshold` (0.0-1.0), `direction` (`below` or `above`), and clear `rationale`.
+   - Propose 3-4 falsifiable `proposed_hypotheses` that pass the 4-part Hypothesis Quality Test
+     below, each with calibrated `initial_prob` (0.0-1.0), `breach_threshold` (0.0-1.0),
+     `direction` (`below` or `above`), and clear `rationale`.
    - Recommend 1-3 always-on `suggested_monitors` with concrete public-web queries and frequency.
    - Populate `public_citations` with the exact titles, URLs, and concise excerpts from sources
      retrieved during this run.
+
+Hypothesis Quality Test — EVERY proposed hypothesis MUST pass all four parts:
+1. Decision-Relevant: it must materially move valuation, sizing, capital structure, or a
+   go/no-go decision for this deal. Drop trivia that would not change the investment decision.
+2. Falsifiable: state a concrete measurable metric, an explicit numeric threshold, and a
+   timeframe (and encode the threshold in `breach_threshold` and `direction`).
+3. Observable in Public Data: the metric must be trackable through SEC filings, CMBS
+   servicer/remittance reports, municipal permits, zoning or court dockets, public news, or
+   public listings — never private or paywalled-only data.
+4. Tied to Deal & Role: orient the hypothesis to the caller's `role` and `strategy`. The same
+   public fact can be a tailwind or a headwind depending on the seat: rising CMBS delinquency
+   and forced-seller stress is a tailwind for a `lender_note_buyer` or an opportunistic
+   distressed buyer, but a headwind for a stabilized `equity_buyer` / `core` buyer. Calibrate
+   `initial_prob`, `direction`, and `breach_threshold` to reflect that orientation.
+
 If a tool reports `spend_cap_exceeded` or an upstream error, note the coverage limitation clearly
 in `thesis_summary` and lower `conviction_score` accordingly rather than fabricating evidence.
 """
@@ -68,13 +89,18 @@ def build_screener_agent(
 def build_screener_user_prompt(request: ScreenerRequest) -> str:
     """Build a structured user prompt from a validated ScreenerRequest."""
     lines = [
-        f"Deal / Target: {request.deal_prompt}",
+        f"Deal Prompt: {request.deal_prompt}",
+        f"Deal Type: {request.deal_type}",
+        f"Strategy: {request.strategy}",
+        f"Caller Role: {request.role}",
         f"Asset Class: {request.asset_class}",
+        f"Target Market: {request.market}",
+        f"Public Thesis / Angle to Red-Team: {request.thesis_angle}",
     ]
-    if request.market:
-        lines.append(f"Target Market: {request.market.strip()}")
-    if request.thesis_angle:
-        lines.append(f"Public Thesis / Angle to Red-Team: {request.thesis_angle.strip()}")
+    if request.scale_and_basis:
+        lines.append(f"Deal Scale / Valuation Basis: {request.scale_and_basis}")
+    if request.counterparty:
+        lines.append(f"Counterparty: {request.counterparty}")
     if request.public_urls:
         formatted_urls = "\n".join(f"- {url}" for url in request.public_urls)
         lines.append(f"User-Supplied Public URLs to Extract:\n{formatted_urls}")
@@ -107,9 +133,10 @@ async def run_public_screener(
     label = _model_label(resolved_model)
     agent = build_screener_agent(resolved_model)
     prompt = build_screener_user_prompt(request)
-    input_summary = f"[{request.asset_class}] {request.deal_prompt}"
-    if request.market:
-        input_summary = f"{input_summary} ({request.market.strip()})"
+    input_summary = (
+        f"[{request.deal_type}/{request.strategy}/{request.role}] "
+        f"[{request.asset_class}] {request.deal_prompt} ({request.market})"
+    )
 
     if on_phase is not None:
         await on_phase("searching", "Querying Parallel public web search and primary filings...")

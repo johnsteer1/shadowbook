@@ -6,6 +6,7 @@ import logging
 import re
 import uuid
 from datetime import UTC, datetime
+from typing import Any
 
 import httpx
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
@@ -58,8 +59,10 @@ def _slugify(raw: str) -> str:
     return cleaned[:116]
 
 
-async def _enforce_monitor_cap(db: AsyncSession, settings: Settings) -> None:
-    """Refuse registration once the maximum number of live Parallel monitors is reached."""
+async def _enforce_monitor_cap(
+    db: AsyncSession, settings: Settings, *, additional: int = 1
+) -> None:
+    """Refuse registration once the maximum number of live Parallel monitors would be exceeded."""
     bind = db.get_bind()
     if bind is not None and bind.dialect.name == "postgresql":
         await db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _MONITOR_CAP_LOCK_KEY})
@@ -71,7 +74,7 @@ async def _enforce_monitor_cap(db: AsyncSession, settings: Settings) -> None:
         )
     )
     cap = settings.max_active_parallel_monitors
-    if int(active or 0) >= cap:
+    if int(active or 0) + additional > cap:
         await db.rollback()
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -80,6 +83,18 @@ async def _enforce_monitor_cap(db: AsyncSession, settings: Settings) -> None:
                 "Promote without live registration, or raise MAX_ACTIVE_PARALLEL_MONITORS."
             ),
         )
+
+
+async def _cancel_parallel_monitors(parallel: ParallelClient, monitor_ids: list[str]) -> None:
+    """Best-effort cancel of Parallel monitors created before a failed promote."""
+    for monitor_id in monitor_ids:
+        try:
+            await parallel.cancel_monitor(monitor_id)
+        except Exception:
+            logger.exception(
+                "Failed to cancel orphaned Parallel monitor %s after promote failure",
+                monitor_id,
+            )
 
 
 async def _resolve_unique_slug(
@@ -270,6 +285,14 @@ async def promote_twin(
     slug = await _resolve_unique_slug(db, requested_slug=payload.slug, name=payload.name)
     now = utcnow()
 
+    metadata_json: dict[str, Any] = {"promoted_via": "api"}
+    for ontology_key in ("deal_type", "strategy", "role", "scale_and_basis", "counterparty"):
+        ontology_value = getattr(payload, ontology_key)
+        if isinstance(ontology_value, str):
+            ontology_value = ontology_value.strip()
+        if ontology_value:
+            metadata_json[ontology_key] = ontology_value
+
     twin = Twin(
         slug=slug,
         name=payload.name.strip(),
@@ -281,7 +304,7 @@ async def promote_twin(
         thesis_summary=payload.thesis_summary.strip(),
         public_address=payload.public_address.strip() if payload.public_address else None,
         public_source_urls=payload.public_source_urls,
-        metadata_json={"promoted_via": "api"},
+        metadata_json=metadata_json,
         created_at=now,
         updated_at=now,
     )
@@ -349,81 +372,92 @@ async def promote_twin(
         )
         db.add(baseline)
 
-    monitor_query = (
-        payload.monitor_query.strip()
-        if payload.monitor_query and payload.monitor_query.strip()
-        else (
-            f"{twin.name} {twin.market} {twin.asset_class} municipal permits zoning filings "
-            f"public market updates"
-        )
+    default_query = (
+        f"{twin.name} {twin.market} {twin.asset_class} municipal permits zoning filings "
+        f"public market updates"
     )
-    monitor_name = (
-        payload.monitor_name.strip()
-        if payload.monitor_name and payload.monitor_name.strip()
-        else f"{twin.name} Public Signal Monitor"
-    )
+    default_name = f"{twin.name} Public Signal Monitor"
 
-    parallel_monitor_id: str | None = None
-    monitor_config: dict[str, object] = {}
+    if payload.monitors:
+        monitors_to_create: list[tuple[str, str, str]] = [
+            (item.name.strip(), item.query.strip(), item.frequency) for item in payload.monitors
+        ]
+    else:
+        legacy_query = (
+            payload.monitor_query.strip()
+            if payload.monitor_query and payload.monitor_query.strip()
+            else default_query
+        )
+        legacy_name = (
+            payload.monitor_name.strip()
+            if payload.monitor_name and payload.monitor_name.strip()
+            else default_name
+        )
+        monitors_to_create = [(legacy_name, legacy_query, payload.monitor_frequency)]
+
+    parallel_monitor_ids: list[str | None] = [None] * len(monitors_to_create)
+    monitor_configs: list[dict[str, object]] = [{} for _ in monitors_to_create]
+    created_parallel_ids: list[str] = []
 
     if payload.register_parallel_monitor:
-        await _enforce_monitor_cap(db, settings)
+        await _enforce_monitor_cap(db, settings, additional=len(monitors_to_create))
         webhook_url = f"{settings.public_web_url.rstrip('/')}/api/webhooks/parallel"
-        try:
-            mon_res = await parallel.create_monitor(
-                webhook_url=webhook_url,
-                query=monitor_query,
-                frequency=payload.monitor_frequency,
-                monitor_type="event_stream",
+        for index, (_, monitor_query, monitor_frequency) in enumerate(monitors_to_create):
+            try:
+                mon_res = await parallel.create_monitor(
+                    webhook_url=webhook_url,
+                    query=monitor_query,
+                    frequency=monitor_frequency,
+                    monitor_type="event_stream",
+                    twin_id=twin.id,
+                )
+            except SpendCapExceededError as exc:
+                await db.rollback()
+                await _cancel_parallel_monitors(parallel, created_parallel_ids)
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail=str(exc),
+                ) from exc
+            except httpx.HTTPError as exc:
+                await db.rollback()
+                await _cancel_parallel_monitors(parallel, created_parallel_ids)
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail=f"Failed to register Parallel monitor: {exc}",
+                ) from exc
+
+            if not mon_res.monitor_id:
+                await db.rollback()
+                await _cancel_parallel_monitors(parallel, created_parallel_ids)
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail="Failed to register Parallel monitor: no monitor ID was returned.",
+                )
+            created_parallel_ids.append(mon_res.monitor_id)
+            parallel_monitor_ids[index] = mon_res.monitor_id
+            monitor_configs[index]["parallel_status"] = mon_res.status
+
+    for index, (monitor_name, monitor_query, monitor_frequency) in enumerate(monitors_to_create):
+        parallel_monitor_id = parallel_monitor_ids[index]
+        db.add(
+            Monitor(
                 twin_id=twin.id,
+                parallel_monitor_id=parallel_monitor_id,
+                name=monitor_name,
+                query=monitor_query,
+                monitor_type="event_stream",
+                frequency=monitor_frequency,
+                status="active" if parallel_monitor_id else "unregistered",
+                config_json=monitor_configs[index],
+                created_at=now,
+                updated_at=now,
             )
-        except SpendCapExceededError as exc:
-            await db.rollback()
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail=str(exc),
-            ) from exc
-        except httpx.HTTPError as exc:
-            await db.rollback()
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=f"Failed to register Parallel monitor: {exc}",
-            ) from exc
-
-        if not mon_res.monitor_id:
-            await db.rollback()
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail="Failed to register Parallel monitor: no monitor ID was returned.",
-            )
-        parallel_monitor_id = mon_res.monitor_id
-        monitor_config["parallel_status"] = mon_res.status
-
-    monitor = Monitor(
-        twin_id=twin.id,
-        parallel_monitor_id=parallel_monitor_id,
-        name=monitor_name,
-        query=monitor_query,
-        monitor_type="event_stream",
-        frequency=payload.monitor_frequency,
-        status="active" if parallel_monitor_id else "unregistered",
-        config_json=monitor_config,
-        created_at=now,
-        updated_at=now,
-    )
-    db.add(monitor)
+        )
     try:
         await db.commit()
     except Exception as exc:
         await db.rollback()
-        if parallel_monitor_id:
-            try:
-                await parallel.cancel_monitor(parallel_monitor_id)
-            except Exception:
-                logger.exception(
-                    "Failed to cancel orphaned Parallel monitor %s after DB commit failure",
-                    parallel_monitor_id,
-                )
+        await _cancel_parallel_monitors(parallel, created_parallel_ids)
         if isinstance(exc, IntegrityError):
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
