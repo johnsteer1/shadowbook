@@ -6,16 +6,21 @@ import { CollapsibleSection } from "@/components/ui/collapsible-section";
 import type { ApiSchemas } from "@/lib/api/client";
 import { ChevronRight, Clock, Radar } from "lucide-react";
 
+/** A monitor Parallel has never heard of cannot fire, whatever status older rows were saved with. */
+export function monitorStatus(monitor: ApiSchemas["MonitorSummary"]): string {
+  return monitor.parallel_monitor_id ? monitor.status : "unregistered";
+}
+
 interface MonitorsPanelProps {
   monitors: ApiSchemas["MonitorSummary"][];
 }
 
 export function MonitorsPanel({ monitors }: MonitorsPanelProps) {
-  const activeCount = monitors.filter((monitor) => monitor.status === "active").length;
+  const activeCount = monitors.filter((monitor) => monitorStatus(monitor) === "active").length;
 
   return (
     <CollapsibleSection
-      title="Active Monitors"
+      title="Monitors"
       icon={<Radar className="h-4 w-4" />}
       count={monitors.length}
       defaultOpen
@@ -46,10 +51,10 @@ export function MonitorsPanel({ monitors }: MonitorsPanelProps) {
                     {monitor.frequency}
                   </Badge>
                   <Badge
-                    variant={monitor.status === "active" ? "success" : "secondary"}
+                    variant={monitorStatus(monitor) === "active" ? "success" : "secondary"}
                     className="capitalize"
                   >
-                    {monitor.status}
+                    {monitorStatus(monitor)}
                   </Badge>
                 </div>
               </div>
@@ -59,7 +64,9 @@ export function MonitorsPanel({ monitors }: MonitorsPanelProps) {
                   <Clock className="h-3 w-3 text-muted-foreground" />
                   {monitor.last_triggered_at
                     ? `Last signal ${formatTimestamp(monitor.last_triggered_at)}`
-                    : "Awaiting first webhook signal"}
+                    : monitor.parallel_monitor_id
+                      ? "Awaiting first webhook signal"
+                      : "Not registered with Parallel, so it will not run"}
                 </span>
                 <span className="font-mono text-[10px] text-muted-foreground">
                   {monitor.monitor_type}

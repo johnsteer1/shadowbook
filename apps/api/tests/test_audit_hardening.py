@@ -739,7 +739,7 @@ async def test_promote_twin_cancels_orphaned_monitor_on_commit_failure(
             json={"monitor_id": "par_mon_orphan_77", "status": "active"},
         )
     )
-    cancel_route = respx.delete("https://api.parallel.ai/v1/monitors/par_mon_orphan_77").mock(
+    cancel_route = respx.post("https://api.parallel.ai/v1/monitors/par_mon_orphan_77/cancel").mock(
         return_value=httpx.Response(
             200,
             json={"monitor_id": "par_mon_orphan_77", "status": "cancelled"},
@@ -798,7 +798,7 @@ async def test_promote_twin_commit_failure_survives_cancel_monitor_error(
             json={"monitor_id": "par_mon_orphan_88", "status": "active"},
         )
     )
-    cancel_route = respx.delete("https://api.parallel.ai/v1/monitors/par_mon_orphan_88").mock(
+    cancel_route = respx.post("https://api.parallel.ai/v1/monitors/par_mon_orphan_88/cancel").mock(
         return_value=httpx.Response(500, json={"error": "upstream down"})
     )
 

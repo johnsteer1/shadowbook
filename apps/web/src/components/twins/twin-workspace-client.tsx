@@ -7,7 +7,7 @@ import {
   severityBadgeVariant,
 } from "@/components/twins/formatters";
 import { HypothesisGaugeList } from "@/components/twins/hypothesis-gauge-list";
-import { MonitorsPanel } from "@/components/twins/monitors-panel";
+import { MonitorsPanel, monitorStatus } from "@/components/twins/monitors-panel";
 import { ProbabilityHistoryChart } from "@/components/twins/probability-history-chart";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -163,7 +163,7 @@ export function TwinWorkspaceClient({
   const monitors = twin.monitors ?? [];
   const events = twin.events ?? [];
   const breachedCount = hypotheses.filter((h) => h.status === "breached").length;
-  const activeMonitorsCount = monitors.filter((m) => m.status === "active").length;
+  const activeMonitorsCount = monitors.filter((m) => monitorStatus(m) === "active").length;
   const publicLinks = (twin.public_source_urls ?? [])
     .map((url) => safeExternalUrl(url))
     .filter((url): url is string => url !== null);

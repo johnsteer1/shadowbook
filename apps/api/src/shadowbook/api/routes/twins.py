@@ -231,6 +231,13 @@ async def promote_twin(
     parallel: ParallelClient = Depends(get_parallel_client),
 ) -> TwinDetailResponse:
     """Promote a public deal or screened report into a monitored Deal Digital Twin."""
+    if payload.register_parallel_monitor and not settings.parallel_webhook_secret.strip():
+        # Without it every callback is rejected, so the monitor would bill without ever reporting.
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Live monitors are unavailable: PARALLEL_WEBHOOK_SECRET is not configured.",
+        )
+
     slug = await _resolve_unique_slug(db, requested_slug=payload.slug, name=payload.name)
     now = utcnow()
 
@@ -353,7 +360,13 @@ async def promote_twin(
                 detail=f"Failed to register Parallel monitor: {exc}",
             ) from exc
 
-        parallel_monitor_id = mon_res.monitor_id or None
+        if not mon_res.monitor_id:
+            await db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Failed to register Parallel monitor: no monitor ID was returned.",
+            )
+        parallel_monitor_id = mon_res.monitor_id
         monitor_config["parallel_status"] = mon_res.status
 
     monitor = Monitor(
@@ -363,7 +376,7 @@ async def promote_twin(
         query=monitor_query,
         monitor_type="event_stream",
         frequency=payload.monitor_frequency,
-        status="active",
+        status="active" if parallel_monitor_id else "unregistered",
         config_json=monitor_config,
         created_at=now,
         updated_at=now,
