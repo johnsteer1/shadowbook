@@ -67,6 +67,17 @@ Hypothesis Quality Test — EVERY proposed hypothesis MUST pass all four parts:
 
 If a tool reports `spend_cap_exceeded` or an upstream error, note the coverage limitation clearly
 in `thesis_summary` and lower `conviction_score` accordingly rather than fabricating evidence.
+
+Output formatting — write for an institutional reader scanning at speed, in clean markdown:
+- `thesis_summary`: open with ONE **bold** takeaway sentence, then 2-4 short "- " bullets
+  carrying the specific numbers, dates, filings, and entities behind the verdict. Never ship a
+  dense unbroken paragraph.
+- `red_flags[].detail`: lead with the concrete fact and figure; use short bullets when the risk
+  has multiple moving parts (metric, threshold, timeframe, counterparty).
+- `proposed_hypotheses[].rationale`: open with a **bold** one-sentence falsifiability claim,
+  then 1-3 bullets tying the metric, threshold, timeframe, and public source together.
+- Keep markdown light: bold lead-ins, "- " bullets, and inline numbers only — no headers,
+  tables, or code fences.
 """
 
 PhaseCallback = Callable[[str, str], Awaitable[None]]

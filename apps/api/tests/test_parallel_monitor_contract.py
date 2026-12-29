@@ -167,10 +167,12 @@ async def test_callback_fetches_findings_before_triage_and_deduplicates(
     assert event.twin_id == twin.id
     assert event.external_id == GROUP_ID
     assert event.title == "Goodyear approved a 2.1M SF logistics park."
-    assert "impact fee increase" in event.summary
+    # Triage output is canonical display copy; the raw findings stay in raw_payload.
+    assert event.summary == "New supply."
     assert [c["url"] for c in event.citations] == ["https://example.org/a", "https://example.org/b"]
     assert event.citations[0]["excerpt"] == "Approved 7-0."
     assert event.raw_payload["monitor_events"] == FINDINGS["events"]
+    assert event.raw_payload["triage"]["summary"] == "New supply."
     assert "2.1M SF logistics park" in prompts[0]
     assert "impact fee increase" in prompts[0]
 

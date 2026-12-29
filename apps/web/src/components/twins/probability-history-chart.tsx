@@ -1,10 +1,18 @@
 "use client";
 
-import { formatShortDate, formatSignedDelta, formatTimestamp } from "@/components/twins/formatters";
+import {
+  formatShortDate,
+  formatSignedDelta,
+  formatTimestamp,
+  parsePublicCitations,
+} from "@/components/twins/formatters";
+import { AgentProse } from "@/components/ui/agent-prose";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import type { ApiSchemas } from "@/lib/api/client";
+import { cleanCitationExcerpt, formatSourceDomain } from "@/lib/text-format";
 import { cn } from "@/lib/utils";
+import { ExternalLink } from "lucide-react";
 import {
   CartesianGrid,
   Line,
@@ -95,6 +103,8 @@ export function ProbabilityHistoryChart({
   }
 
   const history = activeHypothesis.history ?? [];
+  const latestPoint = history.length > 0 ? history[history.length - 1] : null;
+  const latestCitations = parsePublicCitations(latestPoint?.citations);
   const thresholdPct = Math.max(
     0,
     Math.min(100, Math.round(activeHypothesis.breach_threshold * 100)),
@@ -243,6 +253,71 @@ export function ProbabilityHistoryChart({
             </LineChart>
           </ResponsiveContainer>
         </div>
+
+        {/* Selected Hypothesis Evidence & Trajectory */}
+        <section
+          aria-label="Selected hypothesis evidence and trajectory"
+          className="mt-4 space-y-2 border-t border-border pt-3"
+        >
+          <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+            Selected Hypothesis Evidence &amp; Trajectory
+          </h3>
+          {activeHypothesis.description ? (
+            <p className="max-w-[72ch] text-xs leading-relaxed text-muted-foreground">
+              {activeHypothesis.description}
+            </p>
+          ) : null}
+          {activeHypothesis.evidence_summary ? (
+            <AgentProse content={activeHypothesis.evidence_summary} size="sm" maxMeasure />
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              No evidence summary recorded for this hypothesis yet.
+            </p>
+          )}
+
+          {latestCitations.length > 0 ? (
+            <div className="space-y-1.5 pt-1">
+              <p className="text-[11px] font-medium text-muted-foreground">
+                Citations from latest checkpoint
+                {latestPoint ? ` · ${formatTimestamp(latestPoint.recorded_at)}` : ""}
+              </p>
+              <ul className="space-y-1.5">
+                {latestCitations.map((citation, idx) => {
+                  const excerpt = cleanCitationExcerpt(citation.excerpt);
+                  return (
+                    <li key={`${citation.url}-${idx}`} className="min-w-0">
+                      <a
+                        href={citation.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title={citation.url}
+                        className="group/citation block rounded-md border border-border/80 bg-muted/30 px-2.5 py-1.5 text-xs transition-colors hover:border-zinc-400 hover:bg-muted/60"
+                      >
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          <ExternalLink className="h-3 w-3 shrink-0 text-muted-foreground group-hover/citation:text-foreground" />
+                          <span className="shrink-0 rounded border border-border bg-background px-1.5 py-0 font-mono text-[10px] text-muted-foreground">
+                            {formatSourceDomain(citation.url)}
+                          </span>
+                          <span
+                            className="min-w-0 truncate font-medium text-foreground"
+                            title={citation.title}
+                          >
+                            {citation.title}
+                          </span>
+                        </span>
+                        {excerpt ? (
+                          <span className="mt-1 line-clamp-2 pl-[18px] text-[11px] leading-relaxed text-muted-foreground">
+                            {excerpt}
+                          </span>
+                        ) : null}
+                      </a>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          ) : null}
+        </section>
       </CardContent>
     </Card>
   );

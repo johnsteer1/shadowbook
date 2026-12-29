@@ -4,6 +4,7 @@ import { formatPercent, formatSignedDelta, formatTimestamp } from "@/components/
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import type { ApiSchemas } from "@/lib/api/client";
+import { stripMarkdown } from "@/lib/text-format";
 import { cn } from "@/lib/utils";
 import { AlertTriangle, CheckCircle2, TrendingDown, TrendingUp } from "lucide-react";
 
@@ -80,8 +81,8 @@ export function HypothesisGaugeList({
                 )}
               >
                 <CardHeader className="pb-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
                       <Badge variant="outline" className="uppercase tracking-wider text-[10px]">
                         {hyp.category}
                       </Badge>
@@ -103,7 +104,7 @@ export function HypothesisGaugeList({
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-2 tabular-nums">
+                    <div className="flex shrink-0 items-center gap-2 tabular-nums">
                       {latestPoint && hasMeaningfulDelta ? (
                         <span
                           className={cn(
@@ -165,8 +166,10 @@ export function HypothesisGaugeList({
 
                   {hyp.evidence_summary ? (
                     <div className="rounded-md border border-border/80 bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-                      <span className="font-medium text-foreground">Latest evidence: </span>
-                      {hyp.evidence_summary}
+                      <p className="line-clamp-2 leading-relaxed">
+                        <span className="font-medium text-foreground">Latest evidence: </span>
+                        {stripMarkdown(hyp.evidence_summary)}
+                      </p>
                     </div>
                   ) : null}
 

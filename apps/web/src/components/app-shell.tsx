@@ -1,6 +1,7 @@
 "use client";
 
 import { AccessGateControl } from "@/components/access-gate-control";
+import { DeepResearchProvider, useDeepResearchStatus } from "@/components/deep-research-provider";
 import { ScreenerProvider, useScreenerStatus } from "@/components/screener-provider";
 import { cn } from "@/lib/utils";
 import {
@@ -29,6 +30,10 @@ const CONTAINER_CLASS = "mx-auto w-full max-w-[1600px] px-4 sm:px-6 lg:px-8";
 function AppShellInner({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const { isStreaming, hasUnreadCompletion } = useScreenerStatus();
+  const { activeSlugs: activeResearchSlugs, unreadSlugs: unreadResearchSlugs } =
+    useDeepResearchStatus();
+  const hasActiveResearch = activeResearchSlugs.length > 0;
+  const hasUnreadResearch = unreadResearchSlugs.length > 0;
 
   return (
     <div className="min-h-screen bg-background text-foreground">
@@ -59,6 +64,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
               {NAV_ITEMS.map(({ href, label, icon: Icon }) => {
                 const active = href === "/" ? pathname === "/" : pathname.startsWith(href);
                 const isScreenerLink = href === "/screen";
+                const isTwinsLink = href === "/";
                 return (
                   <Link
                     key={href}
@@ -89,6 +95,22 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
                         aria-label="Public screen ready"
                       />
                     ) : null}
+                    {isTwinsLink && hasActiveResearch ? (
+                      <span
+                        className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800"
+                        title="Deep research running in background"
+                      >
+                        <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                        Live
+                      </span>
+                    ) : null}
+                    {isTwinsLink && !hasActiveResearch && hasUnreadResearch ? (
+                      <span
+                        className="inline-flex h-2 w-2 rounded-full bg-emerald-600"
+                        title="Deep research result ready"
+                        aria-label="Deep research result ready"
+                      />
+                    ) : null}
                   </Link>
                 );
               })}
@@ -102,32 +124,39 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
         <nav
           className={cn(
             CONTAINER_CLASS,
-            "flex items-center gap-1 overflow-x-auto border-t border-border/70 py-1.5 lg:hidden",
+            "flex items-center justify-between gap-0.5 border-t border-border/70 py-1.5 sm:gap-1 lg:hidden",
           )}
           aria-label="Mobile navigation"
         >
           {NAV_ITEMS.map(({ href, shortLabel, icon: Icon }) => {
             const active = href === "/" ? pathname === "/" : pathname.startsWith(href);
             const isScreenerLink = href === "/screen";
+            const isTwinsLink = href === "/";
             return (
               <Link
                 key={href}
                 href={href}
                 aria-current={active ? "page" : undefined}
                 className={cn(
-                  "inline-flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
+                  "inline-flex min-w-0 items-center justify-center gap-1 rounded-md px-1.5 py-1.5 text-[11px] font-medium leading-none transition-colors sm:gap-1.5 sm:px-2.5 sm:py-1 sm:text-xs",
                   active
                     ? "bg-secondary text-foreground"
                     : "text-muted-foreground hover:bg-muted hover:text-foreground",
                 )}
               >
-                <Icon className="h-3.5 w-3.5" />
-                {shortLabel}
+                <Icon className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">{shortLabel}</span>
                 {isScreenerLink && isStreaming ? (
-                  <Loader2 className="h-3 w-3 animate-spin text-amber-700" />
+                  <Loader2 className="h-3 w-3 shrink-0 animate-spin text-amber-700" />
                 ) : null}
                 {isScreenerLink && !isStreaming && hasUnreadCompletion ? (
-                  <span className="inline-flex h-1.5 w-1.5 rounded-full bg-emerald-600" />
+                  <span className="inline-flex h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-600" />
+                ) : null}
+                {isTwinsLink && hasActiveResearch ? (
+                  <Loader2 className="h-3 w-3 shrink-0 animate-spin text-amber-700" />
+                ) : null}
+                {isTwinsLink && !hasActiveResearch && hasUnreadResearch ? (
+                  <span className="inline-flex h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-600" />
                 ) : null}
               </Link>
             );
@@ -145,7 +174,9 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
 export function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <ScreenerProvider>
-      <AppShellInner>{children}</AppShellInner>
+      <DeepResearchProvider>
+        <AppShellInner>{children}</AppShellInner>
+      </DeepResearchProvider>
     </ScreenerProvider>
   );
 }

@@ -27,6 +27,7 @@ from shadowbook.schemas.radar import (
     SignalType,
 )
 from shadowbook.schemas.twins import (
+    EventHypothesisDelta,
     EventSummary,
     HypothesisHistoryPoint,
     HypothesisSummary,
@@ -46,6 +47,7 @@ __all__ = [
     "CalibrationMetrics",
     "DailySpendPoint",
     "EvalsSummaryResponse",
+    "EventHypothesisDelta",
     "EventSummary",
     "FeedbackNoteItem",
     "FeedbackRatingCounts",

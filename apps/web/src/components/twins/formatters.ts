@@ -13,6 +13,30 @@ export function safeExternalUrl(raw: string | null | undefined): string | null {
   }
 }
 
+interface PublicCitationItem {
+  url: string;
+  title: string;
+  excerpt: string;
+}
+
+/** Normalizes untyped `citations` JSON blobs into safe, renderable public citations. */
+export function parsePublicCitations(
+  rawList: Record<string, unknown>[] | undefined,
+): PublicCitationItem[] {
+  if (!rawList || rawList.length === 0) return [];
+  const parsed: PublicCitationItem[] = [];
+  for (const item of rawList) {
+    const rawUrl = typeof item.url === "string" ? item.url : null;
+    const validUrl = safeExternalUrl(rawUrl);
+    if (!validUrl) continue;
+    const title =
+      typeof item.title === "string" && item.title.trim() ? item.title.trim() : validUrl;
+    const excerpt = typeof item.excerpt === "string" ? item.excerpt.trim() : "";
+    parsed.push({ url: validUrl, title, excerpt });
+  }
+  return parsed;
+}
+
 export function formatPercent(probability: number): string {
   const clamped = Math.max(0, Math.min(1, probability));
   return `${Math.round(clamped * 100)}%`;

@@ -645,6 +645,46 @@
         "title": "EvalsSummaryResponse",
         "type": "object"
       },
+      "EventHypothesisDelta": {
+        "description": "Probability revision recorded by triage for a single underwriting hypothesis.",
+        "properties": {
+          "delta": {
+            "title": "Delta",
+            "type": "number"
+          },
+          "hypothesis_id": {
+            "format": "uuid",
+            "title": "Hypothesis Id",
+            "type": "string"
+          },
+          "hypothesis_title": {
+            "title": "Hypothesis Title",
+            "type": "string"
+          },
+          "new_prob": {
+            "title": "New Prob",
+            "type": "number"
+          },
+          "previous_prob": {
+            "title": "Previous Prob",
+            "type": "number"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "hypothesis_id",
+          "hypothesis_title",
+          "previous_prob",
+          "new_prob",
+          "delta",
+          "status"
+        ],
+        "title": "EventHypothesisDelta",
+        "type": "object"
+      },
       "EventSummary": {
         "description": "Market signal or alert event on a twin timeline.",
         "properties": {
@@ -654,6 +694,13 @@
               "type": "object"
             },
             "title": "Citations",
+            "type": "array"
+          },
+          "hypothesis_deltas": {
+            "items": {
+              "$ref": "#/components/schemas/EventHypothesisDelta"
+            },
+            "title": "Hypothesis Deltas",
             "type": "array"
           },
           "id": {
@@ -677,6 +724,17 @@
             "format": "date-time",
             "title": "Occurred At",
             "type": "string"
+          },
+          "recommended_action": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recommended Action"
           },
           "severity": {
             "title": "Severity",
@@ -4768,6 +4826,67 @@
           }
         },
         "summary": "Run Twin Deep Research",
+        "tags": [
+          "twins"
+        ]
+      }
+    },
+    "/api/twins/{slug}/deep-research/stream": {
+      "post": {
+        "description": "Stream a public-data deep-research refresh and triage pass as Server-Sent Events.",
+        "operationId": "streamTwinDeepResearch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeepResearchRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Server-Sent Events stream of phase, result, done, or error."
+          },
+          "401": {
+            "description": "Paid trigger requires valid Shadowbook access cookie."
+          },
+          "404": {
+            "description": "Unknown Deal Digital Twin slug."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Stream Twin Deep Research",
         "tags": [
           "twins"
         ]
