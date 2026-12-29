@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 import httpx
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from pydantic_ai.models import Model
-from sqlalchemy import desc, func, select
+from sqlalchemy import desc, func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -41,6 +41,11 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/twins", tags=["twins"])
 
+# Held from the count until the new monitor commits, so concurrent requests cannot exceed the cap.
+_MONITOR_CAP_LOCK_KEY = 738_219_403
+# Seeded demo monitors (scripts/seed_showcase.py) carry placeholder IDs and never bill.
+_SHOWCASE_MONITOR_ID_PREFIX = "mon_showcase_"
+
 _SLUG_NON_ALNUM = re.compile(r"[^a-z0-9]+")
 
 
@@ -51,6 +56,30 @@ def _sort_ts(dt: datetime) -> datetime:
 def _slugify(raw: str) -> str:
     cleaned = _SLUG_NON_ALNUM.sub("-", raw.strip().lower()).strip("-")
     return cleaned[:116]
+
+
+async def _enforce_monitor_cap(db: AsyncSession, settings: Settings) -> None:
+    """Refuse registration once the maximum number of live Parallel monitors is reached."""
+    bind = db.get_bind()
+    if bind is not None and bind.dialect.name == "postgresql":
+        await db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _MONITOR_CAP_LOCK_KEY})
+    active = await db.scalar(
+        select(func.count(Monitor.id)).where(
+            Monitor.status == "active",
+            Monitor.parallel_monitor_id.is_not(None),
+            ~Monitor.parallel_monitor_id.startswith(_SHOWCASE_MONITOR_ID_PREFIX, autoescape=True),
+        )
+    )
+    cap = settings.max_active_parallel_monitors
+    if int(active or 0) >= cap:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=(
+                f"Limit of {cap} active live monitors reached. "
+                "Promote without live registration, or raise MAX_ACTIVE_PARALLEL_MONITORS."
+            ),
+        )
 
 
 async def _resolve_unique_slug(
@@ -338,6 +367,7 @@ async def promote_twin(
     monitor_config: dict[str, object] = {}
 
     if payload.register_parallel_monitor:
+        await _enforce_monitor_cap(db, settings)
         webhook_url = f"{settings.public_web_url.rstrip('/')}/api/webhooks/parallel"
         try:
             mon_res = await parallel.create_monitor(
