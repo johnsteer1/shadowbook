@@ -61,7 +61,8 @@ _SHOWCASE_MONITOR_ID_PREFIX = "mon_showcase_"
 _SLUG_NON_ALNUM = re.compile(r"[^a-z0-9]+")
 
 # Scrape noise shed from search excerpts before they are shown as citation evidence.
-_MD_LINK = re.compile(r"\[([^\]]+)\]\([^)]+\)")
+# Bounded, non-backtracking markdown link matcher (avoids ReDoS on unmatched brackets).
+_MD_LINK = re.compile(r"\[([^\[\]]{1,200})\]\([^()\s]{1,500}\)")
 _MD_HEADER = re.compile(r"^[ \t]{0,3}#{1,6}(?:[ \t]+|$)", re.MULTILINE)
 _MD_EMPHASIS = re.compile(r"\*\*|__")
 _MD_ESCAPED_PUNCT = re.compile(r"\\([.+\-*_#!()\[\]])")
@@ -70,7 +71,9 @@ _WHITESPACE = re.compile(r"\s+")
 
 def _clean_search_excerpt(text: str, max_len: int = 600) -> str:
     """Strip raw PDF/markdown scrape noise from a search excerpt before citing it."""
-    cleaned = _MD_LINK.sub(r"\1", text)
+    # Bound the input before running any regex so hostile scrape payloads stay linear-time.
+    input_limit = max(max_len * 8, 4096)
+    cleaned = _MD_LINK.sub(r"\1", text[:input_limit])
     cleaned = _MD_HEADER.sub("", cleaned)
     cleaned = _MD_EMPHASIS.sub("", cleaned)
     cleaned = _MD_ESCAPED_PUNCT.sub(r"\1", cleaned)
@@ -752,14 +755,21 @@ async def stream_twin_deep_research(
         async def emit(event_name: str, data: dict[str, Any]) -> None:
             await queue.put(f"event: {event_name}\ndata: {json.dumps(data)}\n\n")
 
-        async def emit_error(code: str, message: str, event: Event | None) -> None:
+        async def emit_error(
+            code: str,
+            message: str,
+            event: Event | None,
+            *,
+            commit_failed_triage: bool = True,
+        ) -> None:
             event_id = str(event.id) if event is not None and event.id is not None else None
-            if event is not None:
+            if event is not None and commit_failed_triage:
                 await _commit_failed_triage(db, event)
             await emit("error", {"code": code, "message": message, "event_id": event_id})
 
         async def _worker() -> None:
             event: Event | None = None
+            triage_committed = False
             try:
                 await emit(
                     "phase",
@@ -812,6 +822,7 @@ async def stream_twin_deep_research(
                     model_override=model_override,
                 )
                 await db.commit()
+                triage_committed = True
 
                 refreshed_twin = await _load_twin_detail(db, twin.slug)
                 response = DeepResearchResponse(
@@ -859,6 +870,7 @@ async def stream_twin_deep_research(
                     "deep_research_failed",
                     "Deep research failed due to an upstream error. Retry.",
                     event,
+                    commit_failed_triage=not triage_committed,
                 )
             finally:
                 await queue.put(None)

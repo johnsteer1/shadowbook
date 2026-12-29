@@ -263,9 +263,7 @@ export function ProbabilityHistoryChart({
             Selected Hypothesis Evidence &amp; Trajectory
           </h3>
           {activeHypothesis.description ? (
-            <p className="max-w-[72ch] text-xs leading-relaxed text-muted-foreground">
-              {activeHypothesis.description}
-            </p>
+            <AgentProse content={activeHypothesis.description} size="xs" maxMeasure />
           ) : null}
           {activeHypothesis.evidence_summary ? (
             <AgentProse content={activeHypothesis.evidence_summary} size="sm" maxMeasure />
@@ -284,6 +282,7 @@ export function ProbabilityHistoryChart({
               <ul className="space-y-1.5">
                 {latestCitations.map((citation, idx) => {
                   const excerpt = cleanCitationExcerpt(citation.excerpt);
+                  const domain = formatSourceDomain(citation.url);
                   return (
                     <li key={`${citation.url}-${idx}`} className="min-w-0">
                       <a
@@ -295,8 +294,11 @@ export function ProbabilityHistoryChart({
                       >
                         <span className="flex min-w-0 items-center gap-1.5">
                           <ExternalLink className="h-3 w-3 shrink-0 text-muted-foreground group-hover/citation:text-foreground" />
-                          <span className="shrink-0 rounded border border-border bg-background px-1.5 py-0 font-mono text-[10px] text-muted-foreground">
-                            {formatSourceDomain(citation.url)}
+                          <span
+                            title={domain}
+                            className="min-w-0 max-w-[160px] truncate rounded border border-border bg-background px-1.5 py-0 font-mono text-[10px] text-muted-foreground"
+                          >
+                            {domain}
                           </span>
                           <span
                             className="min-w-0 truncate font-medium text-foreground"

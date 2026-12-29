@@ -153,10 +153,16 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
                   <span className="inline-flex h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-600" />
                 ) : null}
                 {isTwinsLink && hasActiveResearch ? (
-                  <Loader2 className="h-3 w-3 shrink-0 animate-spin text-amber-700" />
+                  <>
+                    <Loader2 className="h-3 w-3 shrink-0 animate-spin text-amber-700" />
+                    <span className="sr-only"> (deep research running)</span>
+                  </>
                 ) : null}
                 {isTwinsLink && !hasActiveResearch && hasUnreadResearch ? (
-                  <span className="inline-flex h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-600" />
+                  <>
+                    <span className="inline-flex h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-600" />
+                    <span className="sr-only"> (deep research ready)</span>
+                  </>
                 ) : null}
               </Link>
             );

@@ -31,8 +31,11 @@ const MARKDOWN_COMPONENTS: Components = {
   ul: ({ children }) => (
     <ul className="my-2 list-disc space-y-1.5 pl-4 marker:text-muted-foreground/70">{children}</ul>
   ),
-  ol: ({ children }) => (
-    <ol className="my-2 list-decimal space-y-1.5 pl-4 marker:text-muted-foreground/70">
+  ol: ({ children, start }) => (
+    <ol
+      start={start}
+      className="my-2 list-decimal space-y-1.5 pl-4 marker:text-muted-foreground/70"
+    >
       {children}
     </ol>
   ),

@@ -26,18 +26,19 @@ function collapseWhitespace(text: string): string {
   return text.replace(/\s+/g, " ").trim();
 }
 
-/** Splits pipe-joined scrape chunks, drops empty/duplicate fragments, rejoins cleanly. */
+/**
+ * Splits pipe-joined scrape chunks, dropping empty cells and markdown table separator cells
+ * (`---`, `:---:`) while preserving meaningful values (including single-digit cells and
+ * repeated values across columns), then rejoins cleanly.
+ */
 function collapsePipeSegments(text: string): string {
   if (!text.includes("|")) return text;
-  const seen = new Set<string>();
   const segments: string[] = [];
   for (const rawSegment of text.split("|")) {
     const segment = collapseWhitespace(rawSegment);
-    if (segment.length < 2) continue;
+    if (!segment) continue;
     if (/^[-:\s]+$/.test(segment)) continue;
-    const key = segment.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
+    if (/^-+:?$/.test(segment) || /^:?-{2,}:?$/.test(segment)) continue;
     segments.push(segment);
   }
   if (segments.length === 0) return collapseWhitespace(text.replace(/\|/g, " "));
@@ -76,7 +77,7 @@ export function stripMarkdown(raw: string): string {
   text = text.replace(BLOCKQUOTE_PREFIX_RE, "");
   text = text.replace(LIST_PREFIX_RE, "");
   text = text.replace(TABLE_RULE_RE, " ");
-  text = text.replace(/<[^>\n]{1,200}>/g, " ");
+  text = text.replace(/<\/?[a-zA-Z][a-zA-Z0-9-]*(?:\s[^<>]*)?\s*\/?>/g, " ");
   text = text.replace(/\*\*|__|~~/g, "");
   text = text.replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,;:!?]|$)/g, "$1$2");
   text = text.replace(/(^|[\s(])_([^_\n]+)_(?=[\s).,;:!?]|$)/g, "$1$2");
@@ -121,20 +122,8 @@ export function looksLikeRawScrapeDump(text: string): boolean {
   const escapeMatches = trimmed.match(/\\([-.+*])/g);
   if (escapeMatches && escapeMatches.length >= 3) return true;
 
-  // Deep markdown headings leaking raw scrape structure ("### ").
-  if (/(^|\n)\s{0,3}#{3,6}\s/.test(trimmed)) return true;
-
-  // Repeated bolded tickers/entities, e.g. "**NEWMARK** ... **NEWMARK**".
-  const boldTokens = trimmed.match(/\*\*[^*\n]{1,80}\*\*/g) ?? [];
-  if (boldTokens.length >= 2) {
-    const normalized = boldTokens.map((token) => token.toLowerCase());
-    if (new Set(normalized).size < normalized.length) return true;
-    const shoutyTokens = boldTokens.filter((token) => {
-      const inner = token.slice(2, -2).replace(/[^A-Za-z]/g, "");
-      return inner.length >= 3 && inner === inner.toUpperCase();
-    });
-    if (shoutyTokens.length >= 2) return true;
-  }
+  // Deep markdown headings leaking raw scrape structure ("### ") inside long dumps.
+  if (trimmed.length > 400 && /(^|\n)\s{0,3}#{3,6}\s/.test(trimmed)) return true;
 
   // Long pipe-joined scrape chunks, e.g. "Q3 2025 | 35.5% leased | ...".
   if (trimmed.length > 400 && /\s\|\s/.test(trimmed)) return true;

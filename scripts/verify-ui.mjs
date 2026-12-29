@@ -236,6 +236,18 @@ const truncate = (text, max = 140) => {
 
 const normalizeWhitespace = (text) => String(text ?? "").replace(/\s+/g, " ").trim();
 
+// Mirrors apps/web/src/components/twins/formatters.ts so checks probe rendered output.
+const formatPercentProbe = (probability) => {
+  const clamped = Math.max(0, Math.min(1, probability));
+  return `${Math.round(clamped * 100)}%`;
+};
+const formatSignedDeltaProbe = (delta) => {
+  const pct = delta * 100;
+  if (Math.abs(pct) < 0.05) return "0.0%";
+  const sign = pct > 0 ? "+" : "";
+  return `${sign}${pct.toFixed(1)}%`;
+};
+
 // ---------------------------------------------------------------------------
 // Page helpers
 // ---------------------------------------------------------------------------
@@ -1215,15 +1227,32 @@ async function checkDeepResearchStream(ctx) {
     );
 
     const recommendedRendered = summaryInfo.found && summaryInfo.text.includes(RECOMMENDED_ACTION);
-    const deltaTitleProbe = deltas[0] ? normalizeWhitespace(deltas[0].hypothesis_title).slice(0, 28) : "";
+    const deltaProbes = deltas.map((delta) => {
+      const signedDelta = formatSignedDeltaProbe(delta.delta);
+      const nextProb = formatPercentProbe(delta.new_prob);
+      const titleProbe = normalizeWhitespace(delta.hypothesis_title).slice(0, 28);
+      return {
+        signedDelta,
+        nextProb,
+        titleProbe,
+        ok:
+          summaryInfo.found &&
+          summaryInfo.text.includes(`(${signedDelta})`) &&
+          summaryInfo.text.includes(nextProb) &&
+          (titleProbe === "" || summaryInfo.text.includes(titleProbe)),
+      };
+    });
+    const missingDeltaProbes = deltaProbes
+      .filter((probe) => !probe.ok)
+      .map((probe) => `${probe.signedDelta}/${probe.nextProb}`);
     const deltasRendered =
-      deltas.length === 0 || (summaryInfo.found && summaryInfo.text.includes(deltaTitleProbe));
+      deltas.length === 0 || (summaryInfo.found && missingDeltaProbes.length === 0);
     report.check(
       "6.7",
       "completed state — recommended_action + hypothesis_deltas rendered",
       recommendedRendered && deltasRendered,
       `recommended action visible · ${deltas.length} hypothesis delta${deltas.length === 1 ? "" : "s"} surfaced`,
-      `recommended=${recommendedRendered} · deltasRendered=${deltasRendered} (deltas: ${deltas.length})`,
+      `recommended=${recommendedRendered} · deltasRendered=${deltasRendered} (deltas: ${deltas.length}${missingDeltaProbes.length > 0 ? `, missing: ${missingDeltaProbes.join(", ")}` : ""})`,
     );
 
     await page.evaluate(() => window.scrollTo(0, 0)).catch(() => {});

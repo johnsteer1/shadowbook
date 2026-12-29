@@ -273,6 +273,8 @@ export function DeepResearchProvider({ children }: { children: React.ReactNode }
 
       let sawCompletion = false;
       let sawError = false;
+      let receivedResult = false;
+      let receivedDone = false;
 
       const handleFrame = (frame: SseFrame) => {
         let parsed: Record<string, unknown>;
@@ -307,6 +309,7 @@ export function DeepResearchProvider({ children }: { children: React.ReactNode }
             return;
           }
           sawCompletion = true;
+          receivedResult = true;
           const completedAt = new Date().toISOString();
           updateRun(slug, (previous) => ({
             ...previous,
@@ -318,7 +321,11 @@ export function DeepResearchProvider({ children }: { children: React.ReactNode }
             errorCode: null,
             errorMessage: null,
           }));
-          if (!pathnameRef.current.startsWith(`/twins/${slug}`)) {
+          const expectedPath = `/twins/${encodeURIComponent(slug)}`;
+          const currentPath = pathnameRef.current;
+          const isViewingTwin =
+            currentPath === expectedPath || currentPath.startsWith(`${expectedPath}/`);
+          if (!isViewingTwin) {
             flagUnread(slug);
           }
           return;
@@ -326,6 +333,7 @@ export function DeepResearchProvider({ children }: { children: React.ReactNode }
 
         if (frame.event === "done") {
           sawCompletion = true;
+          receivedDone = true;
           updateRun(slug, (previous) => {
             if (previous.status === "completed" && previous.completedAt) {
               return previous;
@@ -425,27 +433,38 @@ export function DeepResearchProvider({ children }: { children: React.ReactNode }
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
         let buffer = "";
+        let completedEarly = false;
 
-        while (true) {
-          const { done, value } = await reader.read();
-          if (controller.signal.aborted) return;
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          buffer = buffer.replace(/\r\n/g, "\n");
-          const blocks = buffer.split("\n\n");
-          buffer = blocks.pop() ?? "";
-          for (const block of blocks) {
-            applyBlock(block);
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (controller.signal.aborted) return;
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            buffer = buffer.replace(/\r\n/g, "\n");
+            const blocks = buffer.split("\n\n");
+            buffer = blocks.pop() ?? "";
+            for (const block of blocks) {
+              applyBlock(block);
+            }
+            if (receivedResult && receivedDone) {
+              completedEarly = true;
+              break;
+            }
           }
+        } finally {
+          await reader.cancel().catch(() => {});
         }
 
         if (controller.signal.aborted) return;
 
-        buffer += decoder.decode();
-        buffer = buffer.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-        for (const block of buffer.split("\n\n")) {
-          const trimmed = block.trim();
-          if (trimmed) applyBlock(trimmed);
+        if (!completedEarly) {
+          buffer += decoder.decode();
+          buffer = buffer.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+          for (const block of buffer.split("\n\n")) {
+            const trimmed = block.trim();
+            if (trimmed) applyBlock(trimmed);
+          }
         }
 
         if (controller.signal.aborted) return;
@@ -466,6 +485,11 @@ export function DeepResearchProvider({ children }: { children: React.ReactNode }
           controller.signal.aborted ||
           (error instanceof DOMException && error.name === "AbortError")
         ) {
+          return;
+        }
+        // Once both result and done frames were accepted, keep the completed state
+        // even if the stream teardown throws afterward.
+        if (receivedResult && receivedDone) {
           return;
         }
         updateRun(slug, (previous) => ({

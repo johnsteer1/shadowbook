@@ -226,6 +226,7 @@ export function EventTimeline({ events, severityFilter, onSeverityChange }: Even
                       <div className="mt-2 space-y-1.5">
                         {citations.map((citation, idx) => {
                           const cleanedExcerpt = cleanCitationExcerpt(citation.excerpt);
+                          const domain = formatSourceDomain(citation.url);
                           return (
                             <div
                               key={`${event.id}-cit-${idx}`}
@@ -240,8 +241,11 @@ export function EventTimeline({ events, severityFilter, onSeverityChange }: Even
                               >
                                 <ExternalLink className="mt-0.5 h-3 w-3 shrink-0 text-muted-foreground group-hover/citation:text-foreground" />
                                 <span className="flex min-w-0 flex-1 items-center gap-1.5">
-                                  <span className="shrink-0 rounded border border-border bg-background px-1.5 py-0 font-mono text-[10px] text-muted-foreground">
-                                    {formatSourceDomain(citation.url)}
+                                  <span
+                                    title={domain}
+                                    className="min-w-0 max-w-[160px] truncate rounded border border-border bg-background px-1.5 py-0 font-mono text-[10px] text-muted-foreground"
+                                  >
+                                    {domain}
                                   </span>
                                   <span
                                     className="min-w-0 truncate font-medium text-foreground"

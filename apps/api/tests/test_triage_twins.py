@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import time
 import uuid
 from collections.abc import AsyncIterator
 from types import SimpleNamespace
@@ -620,6 +621,19 @@ def test_clean_search_excerpt_truncates_and_keeps_plain_text() -> None:
     capped = _clean_search_excerpt("word " * 400, max_len=120)
     assert len(capped) == 120
     assert capped.endswith("…")
+
+
+def test_clean_search_excerpt_is_linear_time_on_unmatched_brackets() -> None:
+    """Verify hostile unmatched-bracket input cannot trigger catastrophic regex backtracking."""
+    hostile = "[" * 10_000 + " hello"
+
+    started = time.perf_counter()
+    cleaned = _clean_search_excerpt(hostile)
+    elapsed = time.perf_counter() - started
+
+    assert elapsed < 0.25, f"_clean_search_excerpt took {elapsed:.3f}s on hostile input"
+    assert cleaned.endswith("…")
+    assert len(cleaned) <= 600
 
 
 @respx.mock

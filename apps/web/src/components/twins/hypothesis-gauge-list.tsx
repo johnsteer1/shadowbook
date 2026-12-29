@@ -134,7 +134,9 @@ export function HypothesisGaugeList({
 
                   <CardTitle className="pt-1 text-sm font-semibold">{hyp.title}</CardTitle>
                   {hyp.description ? (
-                    <CardDescription className="text-xs">{hyp.description}</CardDescription>
+                    <CardDescription className="text-xs">
+                      {stripMarkdown(hyp.description)}
+                    </CardDescription>
                   ) : null}
                 </CardHeader>
 

@@ -464,13 +464,25 @@ export function TwinWorkspaceClient({
   const appliedRunIdRef = useRef<string | null>(null);
 
   // Apply a completed deep-research payload onto the workspace twin without jumping hypotheses.
+  // Never replace fresher server data (e.g. a newer monitor update) with an older retained snapshot.
   useEffect(() => {
     const result = run.result;
     if (!result) return;
     if (result.twin_slug !== twin.slug) return;
     if (appliedRunIdRef.current === result.agent_run_id) return;
     appliedRunIdRef.current = result.agent_run_id;
-    setTwin(result.twin);
+    setTwin((currentTwin) => {
+      const incomingUpdatedAt = Date.parse(result.twin.updated_at);
+      const currentUpdatedAt = Date.parse(currentTwin.updated_at);
+      if (
+        Number.isFinite(incomingUpdatedAt) &&
+        Number.isFinite(currentUpdatedAt) &&
+        incomingUpdatedAt < currentUpdatedAt
+      ) {
+        return currentTwin;
+      }
+      return result.twin;
+    });
   }, [run.result, twin.slug]);
 
   // Keep selection stable across twin refreshes: only change if the URL requests a valid
@@ -506,6 +518,14 @@ export function TwinWorkspaceClient({
   function handleSelectHypothesis(id: string) {
     setSelectedHypothesisId(id);
     syncWorkspaceUrl(id, severityFilter, activeTab);
+  }
+
+  // Selecting a hypothesis from the deep-research run summary must also bring the
+  // Hypotheses tab (and its chart) into view on mobile.
+  function handleSelectHypothesisFromResearch(id: string) {
+    setSelectedHypothesisId(id);
+    setActiveTab("hypotheses");
+    syncWorkspaceUrl(id, severityFilter, "hypotheses");
   }
 
   function handleSeverityChange(level: SeverityFilter) {
@@ -706,7 +726,7 @@ export function TwinWorkspaceClient({
         <DeepResearchSummaryCard
           run={run}
           hypotheses={hypotheses}
-          onSelectHypothesis={handleSelectHypothesis}
+          onSelectHypothesis={handleSelectHypothesisFromResearch}
           onDismiss={dismissResult}
         />
       ) : run.status === "cancelled" ? (
