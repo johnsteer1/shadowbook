@@ -1,11 +1,26 @@
 "use client";
 
 import {
+  DEAL_TYPE_LABELS,
+  DEAL_TYPE_OPTIONS,
+  DEFAULT_ROLE,
+  type DealRole,
+  type DealStrategy,
+  type DealType,
+  MIN_DEAL_PROMPT_WORDS,
+  MIN_THESIS_ANGLE_CHARS,
   PRESET_EXAMPLES,
+  type PresetExample,
+  ROLE_LABELS,
+  ROLE_OPTIONS,
   type RecentScreenItem,
+  STRATEGY_LABELS,
+  STRATEGY_OPTIONS,
+  type ScreenerFieldErrors,
   type ScreenerReport,
   type StreamPhase,
   formatScreenerTimestamp,
+  getScreenerFieldErrors,
   sanitizeExternalUrl,
   useScreener,
 } from "@/components/screener-provider";
@@ -22,6 +37,7 @@ import { apiClient } from "@/lib/api/client";
 import { cn } from "@/lib/utils";
 import {
   AlertTriangle,
+  BookOpen,
   Building2,
   CheckCircle2,
   ChevronDown,
@@ -41,6 +57,7 @@ import {
   Target,
   X,
 } from "lucide-react";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -73,6 +90,31 @@ const SEVERITY_RANK: Record<"high" | "medium" | "low", number> = {
 
 const PRESET_PILL_CLASS =
   "cursor-pointer rounded-md border border-border bg-muted/60 px-2 py-0.5 text-xs font-medium text-foreground transition-colors hover:border-zinc-400 hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50";
+
+const FIELD_INPUT_CLASS =
+  "flex w-full rounded-md border border-input bg-background px-3 py-1.5 text-sm shadow-xs transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 aria-[invalid=true]:border-red-400 aria-[invalid=true]:ring-1 aria-[invalid=true]:ring-red-200";
+
+const FIELD_SELECT_CLASS =
+  "flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50";
+
+const FIELD_ERROR_CLASS = "text-[11px] font-medium leading-snug text-red-700";
+
+const FIELD_LABEL_CLASS = "block text-xs font-medium text-foreground";
+
+type ScreenerFieldKey = keyof ScreenerFieldErrors;
+
+function focusFieldById(key: ScreenerFieldKey) {
+  if (typeof document === "undefined") return;
+  const fieldId =
+    key === "dealPrompt"
+      ? "deal-prompt"
+      : key === "market"
+        ? "market-input"
+        : key === "thesisAngle"
+          ? "thesis-angle"
+          : "public-urls";
+  document.getElementById(fieldId)?.focus();
+}
 
 function extractHostname(url: string): string {
   try {
@@ -172,12 +214,22 @@ export function ScreenerWorkspace({
   const {
     dealPrompt,
     setDealPrompt,
+    dealType,
+    setDealType,
+    strategy,
+    setStrategy,
     assetClass,
     setAssetClass,
     market,
     setMarket,
     thesisAngle,
     setThesisAngle,
+    role,
+    setRole,
+    scaleAndBasis,
+    setScaleAndBasis,
+    counterparty,
+    setCounterparty,
     publicUrlsText,
     setPublicUrlsText,
     isStreaming,
@@ -198,6 +250,10 @@ export function ScreenerWorkspace({
 
   const [promoteOpen, setPromoteOpen] = useState(false);
   const [dismissedPhaseNotice, setDismissedPhaseNotice] = useState<string | null>(null);
+  const [touchedFields, setTouchedFields] = useState<Partial<Record<ScreenerFieldKey, boolean>>>(
+    {},
+  );
+  const [submitAttempted, setSubmitAttempted] = useState(false);
 
   // Read `run` reactively from the URL once mounted so Back/Forward navigation re-resolves the
   // displayed archived run. SSR + first hydration render use the server-provided initialRunId.
@@ -222,9 +278,13 @@ export function ScreenerWorkspace({
     return false;
   });
 
-  // Optional Thesis Angle / Public URLs disclosure — collapsed unless fields already carry content.
+  // Optional Role / Basis / Counterparty / Public URLs disclosure — collapsed unless populated.
   const [optionalOpen, setOptionalOpen] = useState<boolean>(
-    thesisAngle.trim().length > 0 || publicUrlsText.trim().length > 0,
+    (role !== DEFAULT_ROLE ? 1 : 0) +
+      (scaleAndBasis.trim().length > 0 ? 1 : 0) +
+      (counterparty.trim().length > 0 ? 1 : 0) +
+      (publicUrlsText.trim().length > 0 ? 1 : 0) >
+      0,
   );
 
   // Recent public screens state (distinguishing API error from empty data)
@@ -398,11 +458,6 @@ export function ScreenerWorkspace({
 
   const promoteInitialValues = useMemo<PromoteTwinInitialValues | undefined>(() => {
     if (!displayReport) return undefined;
-    const firstHyp = displayReport.proposed_hypotheses?.[0];
-    const firstMonitor = displayReport.suggested_monitors?.[0];
-    const freq = firstMonitor?.frequency;
-    const validFreq =
-      freq === "1h" || freq === "6h" || freq === "1d" || freq === "1w" ? freq : "1d";
     const urls = (displayReport.public_citations ?? [])
       .map((c) => sanitizeExternalUrl(c.url))
       .filter((u): u is string => u !== null);
@@ -414,15 +469,26 @@ export function ScreenerWorkspace({
       submarket: displayReport.submarket ?? undefined,
       thesisSummary: displayReport.thesis_summary,
       sourceUrls: urls,
-      hypTitle: firstHyp?.title,
-      hypCategory: firstHyp?.category,
-      hypInitialPct: firstHyp ? Math.round(firstHyp.initial_prob * 100) : undefined,
-      hypThresholdPct: firstHyp ? Math.round(firstHyp.breach_threshold * 100) : undefined,
-      hypDirection: firstHyp?.direction,
-      monitorQuery: firstMonitor?.query,
-      monitorFrequency: validFreq,
+      dealType: displayReport.deal_type ?? dealType,
+      strategy: displayReport.strategy ?? strategy,
+      role: displayReport.role ?? role,
+      scaleAndBasis: scaleAndBasis.trim() || undefined,
+      counterparty: counterparty.trim() || undefined,
+      hypotheses: (displayReport.proposed_hypotheses ?? []).map((hyp) => ({
+        title: hyp.title,
+        category: hyp.category,
+        initial_prob: hyp.initial_prob,
+        breach_threshold: hyp.breach_threshold,
+        direction: hyp.direction,
+        rationale: hyp.rationale,
+      })),
+      monitors: (displayReport.suggested_monitors ?? []).map((mon) => ({
+        name: mon.name,
+        query: mon.query,
+        frequency: mon.frequency,
+      })),
     };
-  }, [displayReport]);
+  }, [displayReport, dealType, strategy, role, scaleAndBasis, counterparty]);
 
   const sortedRedFlags = useMemo(() => {
     if (!displayReport?.red_flags) return [];
@@ -482,13 +548,33 @@ export function ScreenerWorkspace({
   );
 
   const optionalFieldCount =
-    (thesisAngle.trim().length > 0 ? 1 : 0) + (publicUrlsText.trim().length > 0 ? 1 : 0);
+    (role !== DEFAULT_ROLE ? 1 : 0) +
+    (scaleAndBasis.trim().length > 0 ? 1 : 0) +
+    (counterparty.trim().length > 0 ? 1 : 0) +
+    (publicUrlsText.trim().length > 0 ? 1 : 0);
+
+  const fieldErrors = useMemo(
+    () => getScreenerFieldErrors({ dealPrompt, market, thesisAngle, publicUrlsText }),
+    [dealPrompt, market, thesisAngle, publicUrlsText],
+  );
+  const blockingFieldCount = Object.keys(fieldErrors).length;
+
+  function visibleError(key: ScreenerFieldKey): string | undefined {
+    if (!submitAttempted && !touchedFields[key]) return undefined;
+    return fieldErrors[key];
+  }
+
+  function markTouched(key: ScreenerFieldKey) {
+    setTouchedFields((prev) => (prev[key] ? prev : { ...prev, [key]: true }));
+  }
 
   const recentListOpen = !displayReport || mobileRecentOpen;
 
-  function handlePresetClick(preset: (typeof PRESET_EXAMPLES)[number]) {
+  function handlePresetClick(preset: PresetExample) {
     applyPreset(preset);
     setComposerOpen(true);
+    setTouchedFields({});
+    setSubmitAttempted(false);
   }
 
   function handleInspectRecent(item: RecentScreenItem) {
@@ -504,6 +590,22 @@ export function ScreenerWorkspace({
 
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
+    setSubmitAttempted(true);
+
+    const errorKeys = Object.keys(fieldErrors) as ScreenerFieldKey[];
+    if (errorKeys.length > 0) {
+      if (fieldErrors.publicUrls) {
+        setOptionalOpen(true);
+      }
+      const firstKey = errorKeys[0];
+      if (firstKey === "publicUrls") {
+        window.setTimeout(() => focusFieldById("publicUrls"), 0);
+      } else {
+        focusFieldById(firstKey);
+      }
+      return;
+    }
+
     if (dealPrompt.trim().length >= 5) {
       syncRunUrlParam(null);
     }
@@ -521,8 +623,8 @@ export function ScreenerWorkspace({
       {composerOpen ? (
         <Card>
           <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-border px-4 py-2.5">
-            <div className="flex shrink-0 items-center gap-2">
-              <ShieldAlert className="h-4 w-4 text-zinc-700" />
+            <div className="flex min-w-0 items-center gap-2">
+              <ShieldAlert className="h-4 w-4 shrink-0 text-zinc-700" />
               <span className="text-sm font-semibold tracking-tight text-foreground">
                 Public Deal Parameters
               </span>
@@ -530,7 +632,40 @@ export function ScreenerWorkspace({
                 Public Only
               </Badge>
             </div>
-            <div className="flex flex-1 flex-wrap items-center justify-end gap-1.5">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => setComposerOpen(false)}
+              className="h-7 shrink-0 cursor-pointer px-2 text-xs"
+            >
+              <ChevronUp className="h-3.5 w-3.5" />
+              Collapse
+            </Button>
+          </div>
+
+          <div className="space-y-3 p-3.5 sm:p-4">
+            {/* Public workspace notice — zero confidential inputs */}
+            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-md border-l-2 border-l-zinc-400 bg-muted/40 px-3 py-1.5 text-[11px] leading-relaxed text-muted-foreground">
+              <p className="min-w-0">
+                100% public workspace — screens and twins are publicly readable. Use public deals or
+                hypothetical scenarios only; never enter confidential terms.
+              </p>
+              <Link
+                href="/guide"
+                className="inline-flex shrink-0 items-center gap-1 font-medium text-foreground underline decoration-zinc-300 underline-offset-2 transition-colors hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <BookOpen className="h-3 w-3" />
+                Read the Guide
+              </Link>
+            </div>
+
+            {/* Five real, publicly documented deal presets */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="mr-0.5 inline-flex items-center gap-1 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+                <Sparkles className="h-3 w-3" />
+                Public deal presets
+              </span>
               {PRESET_EXAMPLES.map((preset) => (
                 <button
                   key={preset.label}
@@ -542,105 +677,160 @@ export function ScreenerWorkspace({
                   {preset.label}
                 </button>
               ))}
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => setComposerOpen(false)}
-                className="h-7 px-2 text-xs"
-              >
-                <ChevronUp className="h-3.5 w-3.5" />
-                Collapse
-              </Button>
             </div>
-          </div>
 
-          <div className="p-3.5 sm:p-4">
-            <form onSubmit={handleSubmit} className="space-y-3">
-              <div className="grid gap-3 lg:grid-cols-12 lg:items-end">
-                <div className="space-y-1 lg:col-span-6">
-                  <label htmlFor="deal-prompt" className="text-xs font-medium text-foreground">
-                    Property, Company, or Market Opportunity
+            <form onSubmit={handleSubmit} noValidate className="space-y-3">
+              {/* Deal / Target — a specific deal, never a bare market or ticker */}
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+                  <label htmlFor="deal-prompt" className={FIELD_LABEL_CLASS}>
+                    Deal / Target <span className="text-muted-foreground">*</span>
                   </label>
-                  <textarea
-                    id="deal-prompt"
-                    rows={2}
+                  <span className="text-[11px] text-muted-foreground">
+                    Specific deal — asset, location, structure &amp; counterparty (not a bare market
+                    or ticker)
+                  </span>
+                </div>
+                <textarea
+                  id="deal-prompt"
+                  rows={2}
+                  required
+                  aria-required="true"
+                  aria-invalid={visibleError("dealPrompt") ? true : undefined}
+                  aria-describedby={visibleError("dealPrompt") ? "deal-prompt-error" : undefined}
+                  value={dealPrompt}
+                  onChange={(e) => setDealPrompt(e.target.value)}
+                  onBlur={() => markTouched("dealPrompt")}
+                  disabled={isStreaming}
+                  placeholder="e.g., Terreno Realty $194.3M acquisition of three Doral & Kearny distribution buildings (36% leased at closing)"
+                  className={FIELD_INPUT_CLASS}
+                />
+                {visibleError("dealPrompt") ? (
+                  <p id="deal-prompt-error" className={FIELD_ERROR_CLASS}>
+                    {visibleError("dealPrompt")}
+                  </p>
+                ) : null}
+              </div>
+
+              {/* Structured deal ontology + asset class + market */}
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="space-y-1">
+                  <label htmlFor="deal-type" className={FIELD_LABEL_CLASS}>
+                    Deal Type <span className="text-muted-foreground">*</span>
+                  </label>
+                  <select
+                    id="deal-type"
                     required
-                    value={dealPrompt}
-                    onChange={(e) => setDealPrompt(e.target.value)}
+                    value={dealType}
+                    onChange={(e) => setDealType(e.target.value as DealType)}
                     disabled={isStreaming}
-                    placeholder="e.g., 420k SF Class-A industrial logistics park in North Austin, TX..."
-                    className="flex w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-xs transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
-                  />
-                </div>
-
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:col-span-4">
-                  <div className="space-y-1">
-                    <label htmlFor="asset-class" className="text-xs font-medium text-foreground">
-                      Asset Class
-                    </label>
-                    <select
-                      id="asset-class"
-                      value={assetClass}
-                      onChange={(e) => setAssetClass(e.target.value)}
-                      disabled={isStreaming}
-                      className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
-                    >
-                      {ASSET_CLASSES.map((sector) => (
-                        <option key={sector} value={sector}>
-                          {sector}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="space-y-1">
-                    <label htmlFor="market-input" className="text-xs font-medium text-foreground">
-                      Target Market <span className="text-muted-foreground">(optional)</span>
-                    </label>
-                    <Input
-                      id="market-input"
-                      type="text"
-                      value={market}
-                      onChange={(e) => setMarket(e.target.value)}
-                      disabled={isStreaming}
-                      placeholder="e.g., Austin, TX"
-                    />
-                  </div>
-                </div>
-
-                <div className="flex flex-col gap-2 lg:col-span-2">
-                  <Button
-                    type="submit"
-                    disabled={isStreaming}
-                    className="h-auto min-h-9 w-full whitespace-normal px-3 py-2 text-xs leading-tight"
+                    className={FIELD_SELECT_CLASS}
                   >
-                    {isStreaming ? (
-                      <>
-                        <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
-                        Streaming Red-Team Screen...
-                      </>
-                    ) : (
-                      <>
-                        <Sparkles className="h-4 w-4 shrink-0" />
-                        Run 60s Red-Team Screen
-                      </>
-                    )}
-                  </Button>
-                  {isStreaming ? (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={handleCancelStream}
-                      className="h-9 w-full text-xs"
-                    >
-                      <Square className="h-3.5 w-3.5" />
-                      Stop
-                    </Button>
+                    {DEAL_TYPE_OPTIONS.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <label htmlFor="deal-strategy" className={FIELD_LABEL_CLASS}>
+                    Strategy <span className="text-muted-foreground">*</span>
+                  </label>
+                  <select
+                    id="deal-strategy"
+                    required
+                    value={strategy}
+                    onChange={(e) => setStrategy(e.target.value as DealStrategy)}
+                    disabled={isStreaming}
+                    className={FIELD_SELECT_CLASS}
+                  >
+                    {STRATEGY_OPTIONS.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <label htmlFor="asset-class" className={FIELD_LABEL_CLASS}>
+                    Asset Class <span className="text-muted-foreground">*</span>
+                  </label>
+                  <select
+                    id="asset-class"
+                    required
+                    value={assetClass}
+                    onChange={(e) => setAssetClass(e.target.value)}
+                    disabled={isStreaming}
+                    className={FIELD_SELECT_CLASS}
+                  >
+                    {ASSET_CLASSES.map((sector) => (
+                      <option key={sector} value={sector}>
+                        {sector}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <label htmlFor="market-input" className={FIELD_LABEL_CLASS}>
+                    Market / Submarket <span className="text-muted-foreground">*</span>
+                  </label>
+                  <Input
+                    id="market-input"
+                    type="text"
+                    required
+                    aria-required="true"
+                    aria-invalid={visibleError("market") ? true : undefined}
+                    aria-describedby={visibleError("market") ? "market-input-error" : undefined}
+                    value={market}
+                    onChange={(e) => setMarket(e.target.value)}
+                    onBlur={() => markTouched("market")}
+                    disabled={isStreaming}
+                    placeholder="e.g., Austin, TX"
+                  />
+                  {visibleError("market") ? (
+                    <p id="market-input-error" className={FIELD_ERROR_CLASS}>
+                      {visibleError("market")}
+                    </p>
                   ) : null}
                 </div>
               </div>
 
+              {/* Thesis / Risk to Red-Team (required, min 20 chars) */}
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+                  <label htmlFor="thesis-angle" className={FIELD_LABEL_CLASS}>
+                    Thesis / Risk to Red-Team <span className="text-muted-foreground">*</span>
+                  </label>
+                  <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+                    {thesisAngle.trim().length}/{MIN_THESIS_ANGLE_CHARS} chars min
+                  </span>
+                </div>
+                <textarea
+                  id="thesis-angle"
+                  rows={2}
+                  required
+                  aria-required="true"
+                  aria-invalid={visibleError("thesisAngle") ? true : undefined}
+                  aria-describedby={visibleError("thesisAngle") ? "thesis-angle-error" : undefined}
+                  value={thesisAngle}
+                  onChange={(e) => setThesisAngle(e.target.value)}
+                  onBlur={() => markTouched("thesisAngle")}
+                  disabled={isStreaming}
+                  placeholder="e.g., Red-team whether 64% vacant infill lease-up can hit a 5.0% stabilized cap rate amid tariff and port-volume headwinds."
+                  className={FIELD_INPUT_CLASS}
+                />
+                {visibleError("thesisAngle") ? (
+                  <p id="thesis-angle-error" className={FIELD_ERROR_CLASS}>
+                    {visibleError("thesisAngle")}
+                  </p>
+                ) : null}
+              </div>
+
+              {/* Optional deal-specification metadata + public URLs */}
               <details
                 open={optionalOpen}
                 onToggle={(e) => setOptionalOpen(e.currentTarget.open)}
@@ -649,7 +839,7 @@ export function ScreenerWorkspace({
                 <summary className="flex cursor-pointer list-none items-center justify-between text-xs font-medium text-muted-foreground transition-colors hover:text-foreground">
                   <span className="inline-flex items-center gap-1.5">
                     <SlidersHorizontal className="h-3.5 w-3.5" />
-                    Thesis Angle &amp; Public URLs
+                    Role, Basis, Counterparty &amp; Public URLs
                     {optionalFieldCount > 0 ? (
                       <span className="rounded bg-secondary px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-foreground">
                         {optionalFieldCount} set
@@ -658,37 +848,118 @@ export function ScreenerWorkspace({
                   </span>
                   <ChevronDown className="h-3.5 w-3.5 transition-transform group-open:rotate-180" />
                 </summary>
-                <div className="mt-2.5 grid gap-2.5 border-t border-border/60 pt-2.5 sm:grid-cols-2">
+                <div className="mt-2.5 grid gap-3 border-t border-border/60 pt-2.5 sm:grid-cols-2">
                   <div className="space-y-1">
-                    <label htmlFor="thesis-angle" className="text-xs font-medium text-foreground">
-                      Public Thesis / Risk Angle
+                    <label htmlFor="deal-role" className={FIELD_LABEL_CLASS}>
+                      Your Role
                     </label>
-                    <textarea
-                      id="thesis-angle"
-                      rows={2}
-                      value={thesisAngle}
-                      onChange={(e) => setThesisAngle(e.target.value)}
+                    <select
+                      id="deal-role"
+                      value={role}
+                      onChange={(e) => setRole(e.target.value as DealRole)}
                       disabled={isStreaming}
-                      placeholder="Specific supply pipeline, zoning, utility, or REIT comp risk to red-team..."
-                      className="flex w-full rounded-md border border-input bg-background px-3 py-1.5 text-xs shadow-xs transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                      className={FIELD_SELECT_CLASS}
+                    >
+                      {ROLE_OPTIONS.map((option) => (
+                        <option key={option.value} value={option.value}>
+                          {option.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label htmlFor="scale-and-basis" className={FIELD_LABEL_CLASS}>
+                      Scale &amp; Indicative Basis
+                    </label>
+                    <Input
+                      id="scale-and-basis"
+                      type="text"
+                      value={scaleAndBasis}
+                      onChange={(e) => setScaleAndBasis(e.target.value)}
+                      disabled={isStreaming}
+                      placeholder="e.g., $48M / $185 per SF"
                     />
                   </div>
+
                   <div className="space-y-1">
-                    <label htmlFor="public-urls" className="text-xs font-medium text-foreground">
+                    <label htmlFor="counterparty" className={FIELD_LABEL_CLASS}>
+                      Sponsor / Owner / Counterparty
+                    </label>
+                    <Input
+                      id="counterparty"
+                      type="text"
+                      value={counterparty}
+                      onChange={(e) => setCounterparty(e.target.value)}
+                      disabled={isStreaming}
+                      placeholder="e.g., Terreno Realty / Link Logistics"
+                    />
+                  </div>
+
+                  <div className="space-y-1 sm:col-span-2">
+                    <label htmlFor="public-urls" className={FIELD_LABEL_CLASS}>
                       Public Reference URLs
                     </label>
                     <textarea
                       id="public-urls"
                       rows={2}
+                      aria-invalid={visibleError("publicUrls") ? true : undefined}
+                      aria-describedby={
+                        visibleError("publicUrls") ? "public-urls-error" : undefined
+                      }
                       value={publicUrlsText}
                       onChange={(e) => setPublicUrlsText(e.target.value)}
+                      onBlur={() => markTouched("publicUrls")}
                       disabled={isStreaming}
                       placeholder="https://sec.gov/... (one public HTTP/HTTPS URL per line)"
-                      className="flex w-full rounded-md border border-input bg-background px-3 py-1.5 font-mono text-xs shadow-xs transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                      className="flex w-full rounded-md border border-input bg-background px-3 py-1.5 font-mono text-xs shadow-xs transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 aria-[invalid=true]:border-red-400"
                     />
+                    {visibleError("publicUrls") ? (
+                      <p id="public-urls-error" className={FIELD_ERROR_CLASS}>
+                        {visibleError("publicUrls")}
+                      </p>
+                    ) : null}
                   </div>
                 </div>
               </details>
+
+              {/* Submit row */}
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-3">
+                <p className="min-w-0 text-[11px] leading-snug text-muted-foreground">
+                  {isStreaming
+                    ? phaseMessage || "Streaming public red-team screen..."
+                    : submitAttempted && blockingFieldCount > 0
+                      ? `Fix ${blockingFieldCount} highlighted ${blockingFieldCount === 1 ? "field" : "fields"} to run the screen.`
+                      : `Shadowbook screens a specific deal using 100% public filings, permits, and market signals (${MIN_DEAL_PROMPT_WORDS}+ word deal description).`}
+                </p>
+                <div className="flex shrink-0 items-center gap-2">
+                  {isStreaming ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={handleCancelStream}
+                      className="cursor-pointer"
+                    >
+                      <Square className="h-3.5 w-3.5" />
+                      Stop
+                    </Button>
+                  ) : null}
+                  <Button type="submit" disabled={isStreaming} className="cursor-pointer">
+                    {isStreaming ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        Streaming Red-Team Screen...
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="h-4 w-4" />
+                        Run 60s Red-Team Screen
+                      </>
+                    )}
+                  </Button>
+                </div>
+              </div>
             </form>
           </div>
         </Card>
@@ -799,10 +1070,19 @@ export function ScreenerWorkspace({
                   </Button>
                 </div>
               ) : recentItems.length === 0 ? (
-                <p className="rounded-md border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
-                  No completed public screens recorded yet. Run a live screen or seed the showcase
-                  dataset.
-                </p>
+                <div className="rounded-md border border-dashed border-border p-4 text-center text-xs leading-relaxed text-muted-foreground">
+                  <p>
+                    No completed public screens yet. Select a public deal preset above to run your
+                    first 60-second red-team screen.
+                  </p>
+                  <Link
+                    href="/guide"
+                    className="mt-2 inline-flex items-center gap-1 font-medium text-foreground underline decoration-zinc-300 underline-offset-2 transition-colors hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <BookOpen className="h-3 w-3" />
+                    Read the Guide
+                  </Link>
+                </div>
               ) : (
                 <div className="max-h-[60vh] space-y-1.5 overflow-y-auto pr-1 lg:max-h-[calc(100vh-11rem)]">
                   {recentItems.map((item) => {
@@ -1027,9 +1307,31 @@ export function ScreenerWorkspace({
               <CardHeader className="p-5">
                 <CardTitle className="text-base">Ready for 60-Second Red-Team Screening</CardTitle>
                 <CardDescription className="text-sm">
-                  Pick a preset above or enter a public CRE target to stream live Parallel web
-                  searches, cited filings, severity-ranked red flags, and falsifiable hypotheses.
+                  Pick one of the five public deal presets above or describe a specific public CRE
+                  deal to stream live Parallel web searches, cited filings, severity-ranked red
+                  flags, and falsifiable hypotheses. Never enter confidential terms — every screen
+                  is publicly readable.
                 </CardDescription>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {!composerOpen ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() => setComposerOpen(true)}
+                      className="cursor-pointer"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      Open Deal Composer
+                    </Button>
+                  ) : null}
+                  <Link
+                    href="/guide"
+                    className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-3 text-xs font-medium transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <BookOpen className="h-3.5 w-3.5" />
+                    Read the Guide
+                  </Link>
+                </div>
               </CardHeader>
             </Card>
           ) : null}
@@ -1042,7 +1344,7 @@ export function ScreenerWorkspace({
                 <CardHeader className="p-4 pb-3">
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="min-w-0 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <Badge variant="secondary" className="text-[11px]">
                           {displayReport.asset_class}
                         </Badge>
@@ -1050,6 +1352,21 @@ export function ScreenerWorkspace({
                           {displayReport.market}
                           {displayReport.submarket ? ` · ${displayReport.submarket}` : ""}
                         </span>
+                        {displayReport.deal_type ? (
+                          <Badge variant="outline" className="text-[10px] font-medium">
+                            {DEAL_TYPE_LABELS[displayReport.deal_type]}
+                          </Badge>
+                        ) : null}
+                        {displayReport.strategy ? (
+                          <Badge variant="outline" className="text-[10px] font-medium">
+                            {STRATEGY_LABELS[displayReport.strategy]}
+                          </Badge>
+                        ) : null}
+                        {displayReport.role ? (
+                          <Badge variant="outline" className="text-[10px] font-medium">
+                            {ROLE_LABELS[displayReport.role]}
+                          </Badge>
+                        ) : null}
                         {displayRecentId ? (
                           <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
                             <CheckCircle2 className="h-3 w-3 text-emerald-700" />

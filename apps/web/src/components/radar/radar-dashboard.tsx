@@ -10,13 +10,16 @@ import {
   AlertTriangle,
   ArrowDownRight,
   ArrowUpRight,
+  BookOpen,
   Building2,
   ExternalLink,
   Filter,
   Minus,
   Radar,
   RefreshCw,
+  ShieldAlert,
 } from "lucide-react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -37,6 +40,11 @@ const DAY_OPTIONS = [30, 90, 180, 365] as const;
 const DEFAULT_DAYS = 90;
 const SNAPSHOT_PREVIEW_COUNT = 8;
 const ENTITY_PREVIEW_COUNT = 6;
+
+const EMPTY_STATE_LINK_CLASS =
+  "inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-3 text-xs font-medium transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+const EMPTY_STATE_PRIMARY_LINK_CLASS =
+  "inline-flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 const ALLOWED_SIGNALS: readonly SignalType[] = [
   "permits",
@@ -633,10 +641,21 @@ export function RadarDashboard({
               ) : (
                 <>
                   <p className="mt-2 text-sm font-medium">No Alt-Data Observations in Window</p>
-                  <p className="mt-1 max-w-md text-xs text-muted-foreground">
-                    No public alt-data snapshots matched the active filters. Expand the lookback
-                    window or clear filters once municipal, SEC, and CMBS feeds populate.
+                  <p className="mt-1 max-w-md text-xs leading-relaxed text-muted-foreground">
+                    Public alt-data snapshots populate from monitored public filings, municipal
+                    permits, and CMBS feeds. Run a 60-second public screen on one of the real deal
+                    presets, or widen the lookback window.
                   </p>
+                  <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+                    <Link href="/screen" className={EMPTY_STATE_PRIMARY_LINK_CLASS}>
+                      <ShieldAlert className="h-3.5 w-3.5" />
+                      Screen a Public Deal Preset
+                    </Link>
+                    <Link href="/guide" className={EMPTY_STATE_LINK_CLASS}>
+                      <BookOpen className="h-3.5 w-3.5" />
+                      Read the Guide
+                    </Link>
+                  </div>
                 </>
               )}
             </div>
@@ -696,8 +715,17 @@ export function RadarDashboard({
           className="min-w-0 lg:col-span-2"
         >
           {snapshots.length === 0 ? (
-            <div className="rounded-md border border-dashed border-border p-6 text-center text-xs text-muted-foreground">
-              No recent alt-data snapshots recorded for the current selection.
+            <div className="rounded-md border border-dashed border-border p-6 text-center text-xs leading-relaxed text-muted-foreground">
+              <p>
+                No recent alt-data snapshots recorded for the current selection. Promote a screened
+                public deal to a Digital Twin so its always-on monitors can collect public signals.
+              </p>
+              <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+                <Link href="/screen" className={EMPTY_STATE_LINK_CLASS}>
+                  <ShieldAlert className="h-3.5 w-3.5" />
+                  Open Red-Team Screener
+                </Link>
+              </div>
             </div>
           ) : (
             <>
@@ -788,10 +816,16 @@ export function RadarDashboard({
           defaultOpen
         >
           {entities.length === 0 ? (
-            <div className="rounded-md border border-dashed border-border p-6 text-center text-xs text-muted-foreground">
-              {committedMarket
-                ? `No tracked public entities in ${committedMarket}.`
-                : "No tracked public entities in the selected market."}
+            <div className="rounded-md border border-dashed border-border p-6 text-center text-xs leading-relaxed text-muted-foreground">
+              <p>
+                {committedMarket
+                  ? `No tracked public entities in ${committedMarket}.`
+                  : "No tracked public entities in the selected market."}
+              </p>
+              <p className="mt-1">
+                Tracked REITs, developers, and municipal counterparties appear once a public screen
+                or Digital Twin monitor cites them.
+              </p>
             </div>
           ) : (
             <>

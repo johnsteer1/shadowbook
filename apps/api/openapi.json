@@ -1955,6 +1955,40 @@
         "title": "PromoteHypothesisInput",
         "type": "object"
       },
+      "PromoteMonitorInput": {
+        "description": "Always-on monitor created when promoting a screened deal into a twin.",
+        "properties": {
+          "frequency": {
+            "default": "1d",
+            "enum": [
+              "1h",
+              "6h",
+              "1d",
+              "1w"
+            ],
+            "title": "Frequency",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 160,
+            "minLength": 2,
+            "title": "Name",
+            "type": "string"
+          },
+          "query": {
+            "maxLength": 500,
+            "minLength": 5,
+            "title": "Query",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "query"
+        ],
+        "title": "PromoteMonitorInput",
+        "type": "object"
+      },
       "PromoteTwinRequest": {
         "description": "Request payload for POST /api/twins/promote.",
         "properties": {
@@ -1963,6 +1997,36 @@
             "minLength": 2,
             "title": "Asset Class",
             "type": "string"
+          },
+          "counterparty": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Counterparty"
+          },
+          "deal_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "single_asset_acquisition",
+                  "development_land",
+                  "adaptive_reuse_conversion",
+                  "public_reit_ma",
+                  "distressed_debt_cmbs"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deal Type"
           },
           "hypotheses": {
             "items": {
@@ -2018,6 +2082,14 @@
             ],
             "title": "Monitor Query"
           },
+          "monitors": {
+            "items": {
+              "$ref": "#/components/schemas/PromoteMonitorInput"
+            },
+            "maxItems": 5,
+            "title": "Monitors",
+            "type": "array"
+          },
           "name": {
             "maxLength": 255,
             "minLength": 2,
@@ -2049,6 +2121,35 @@
             "title": "Register Parallel Monitor",
             "type": "boolean"
           },
+          "role": {
+            "anyOf": [
+              {
+                "enum": [
+                  "equity_buyer",
+                  "lender_note_buyer",
+                  "jv_partner",
+                  "skeptic_short"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role"
+          },
+          "scale_and_basis": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scale And Basis"
+          },
           "slug": {
             "anyOf": [
               {
@@ -2060,6 +2161,24 @@
               }
             ],
             "title": "Slug"
+          },
+          "strategy": {
+            "anyOf": [
+              {
+                "enum": [
+                  "core",
+                  "core_plus",
+                  "value_add",
+                  "opportunistic",
+                  "credit_debt"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strategy"
           },
           "submarket": {
             "anyOf": [
@@ -2854,6 +2973,24 @@
             "title": "Deal Name",
             "type": "string"
           },
+          "deal_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "single_asset_acquisition",
+                  "development_land",
+                  "adaptive_reuse_conversion",
+                  "public_reit_ma",
+                  "distressed_debt_cmbs"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deal Type"
+          },
           "market": {
             "maxLength": 128,
             "minLength": 2,
@@ -2880,6 +3017,41 @@
             },
             "title": "Red Flags",
             "type": "array"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "enum": [
+                  "equity_buyer",
+                  "lender_note_buyer",
+                  "jv_partner",
+                  "skeptic_short"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role"
+          },
+          "strategy": {
+            "anyOf": [
+              {
+                "enum": [
+                  "core",
+                  "core_plus",
+                  "value_add",
+                  "opportunistic",
+                  "credit_debt"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strategy"
           },
           "submarket": {
             "anyOf": [
@@ -2928,33 +3100,53 @@
         "type": "object"
       },
       "ScreenerRequest": {
-        "description": "Request payload for POST /api/screen (strictly public inputs, zero file uploads).",
+        "description": "Request payload for POST /api/screen (strictly public inputs, zero file uploads).\n\nShadowbook screens a specific deal (asset, transaction, and caller role), never a\nwhole market, sector, or bare ticker \u2014 every field is required except the optional\ndeal-specification metadata and public URLs.",
         "properties": {
           "asset_class": {
-            "default": "Multifamily",
+            "description": "Property type, e.g. Industrial, Multifamily, Self-Storage.",
             "maxLength": 64,
             "minLength": 2,
             "title": "Asset Class",
             "type": "string"
           },
-          "deal_prompt": {
-            "description": "Public property name, REIT/operator, address, or market opportunity.",
-            "maxLength": 2000,
-            "minLength": 3,
-            "title": "Deal Prompt",
-            "type": "string"
-          },
-          "market": {
+          "counterparty": {
             "anyOf": [
               {
-                "maxLength": 128,
+                "maxLength": 300,
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Market"
+            "description": "Optional public counterparty (seller, sponsor, borrower, or REIT).",
+            "title": "Counterparty"
+          },
+          "deal_prompt": {
+            "description": "Specific deal description: property/asset, address or submarket, transaction structure, and counterparty. Not a bare market, sector, or ticker query.",
+            "maxLength": 2000,
+            "minLength": 15,
+            "title": "Deal Prompt",
+            "type": "string"
+          },
+          "deal_type": {
+            "description": "Deal archetype being screened (acquisition, development land, etc.).",
+            "enum": [
+              "single_asset_acquisition",
+              "development_land",
+              "adaptive_reuse_conversion",
+              "public_reit_ma",
+              "distressed_debt_cmbs"
+            ],
+            "title": "Deal Type",
+            "type": "string"
+          },
+          "market": {
+            "description": "Metro / market, e.g. Austin, TX.",
+            "maxLength": 128,
+            "minLength": 2,
+            "title": "Market",
+            "type": "string"
           },
           "public_urls": {
             "description": "Optional public HTTP/HTTPS URLs to extract (municipal filings, SEC links).",
@@ -2965,22 +3157,58 @@
             "title": "Public Urls",
             "type": "array"
           },
-          "thesis_angle": {
+          "role": {
+            "default": "equity_buyer",
+            "description": "The caller's seat in the deal, which orients hypothesis direction.",
+            "enum": [
+              "equity_buyer",
+              "lender_note_buyer",
+              "jv_partner",
+              "skeptic_short"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "scale_and_basis": {
             "anyOf": [
               {
-                "maxLength": 2000,
+                "maxLength": 300,
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "Optional public investment thesis or risk focus to red-team.",
-            "title": "Thesis Angle"
+            "description": "Optional deal scale and valuation basis, e.g. '$48M / $185 per SF'.",
+            "title": "Scale And Basis"
+          },
+          "strategy": {
+            "description": "Investment strategy mandate (core, value_add, opportunistic, credit_debt...).",
+            "enum": [
+              "core",
+              "core_plus",
+              "value_add",
+              "opportunistic",
+              "credit_debt"
+            ],
+            "title": "Strategy",
+            "type": "string"
+          },
+          "thesis_angle": {
+            "description": "Public investment thesis or risk angle to red-team.",
+            "maxLength": 2000,
+            "minLength": 20,
+            "title": "Thesis Angle",
+            "type": "string"
           }
         },
         "required": [
-          "deal_prompt"
+          "deal_prompt",
+          "deal_type",
+          "strategy",
+          "asset_class",
+          "market",
+          "thesis_angle"
         ],
         "title": "ScreenerRequest",
         "type": "object"

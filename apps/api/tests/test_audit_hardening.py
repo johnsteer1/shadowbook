@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import hmac
 import importlib.util
+import itertools
 import json
 import sys
 from collections.abc import AsyncIterator
@@ -64,6 +65,17 @@ from shadowbook.schemas.screener import (
 )
 from shadowbook.schemas.triage import ParallelWebhookPayload, TriageCitation
 from shadowbook.schemas.twins import PromoteTwinRequest
+
+
+def _valid_screener_kwargs() -> dict[str, Any]:
+    return {
+        "deal_prompt": "Acquire the 420k SF infill warehouse at 100 Logistics Way, Round Rock, TX",
+        "deal_type": "single_asset_acquisition",
+        "strategy": "value_add",
+        "asset_class": "Industrial",
+        "market": "Austin, TX",
+        "thesis_angle": "I-35 North supply growth decelerates over the next four quarters",
+    }
 
 
 def _sign_body(body_bytes: bytes, secret: str) -> str:
@@ -499,7 +511,12 @@ async def test_screener_and_triage_tool_and_usage_limits(
 
         with pytest.raises(TimeoutError):
             await run_public_screener(
-                ScreenerRequest(deal_prompt="Timeout test property", asset_class="Industrial"),
+                ScreenerRequest(
+                    **{
+                        **_valid_screener_kwargs(),
+                        "deal_prompt": "Timeout test property in Austin TX industrial park",
+                    }
+                ),
                 deps,
                 model=FunctionModel(_slow_model),
                 timeout_seconds=0.05,
@@ -533,7 +550,12 @@ async def test_screener_and_triage_tool_and_usage_limits(
 
         with pytest.raises(UsageLimitExceeded):
             await run_public_screener(
-                ScreenerRequest(deal_prompt="Runaway loop property", asset_class="Industrial"),
+                ScreenerRequest(
+                    **{
+                        **_valid_screener_kwargs(),
+                        "deal_prompt": "Runaway loop property in Austin TX industrial park",
+                    }
+                ),
                 deps,
                 model=FunctionModel(_tool_amplification_model),
             )
@@ -837,6 +859,206 @@ async def test_promote_twin_commit_failure_survives_cancel_monitor_error(
 
 
 # ---------------------------------------------------------------------------
+# Deal ontology: multi-hypothesis + multi-monitor promotion
+# ---------------------------------------------------------------------------
+
+
+def _promote_app(db_session: AsyncSession, test_settings: Settings) -> Any:
+    app = create_app(enable_telemetry=False)
+
+    async def _override_db() -> AsyncIterator[AsyncSession]:
+        yield db_session
+
+    app.dependency_overrides[get_db] = _override_db
+    app.dependency_overrides[get_settings] = lambda: test_settings
+    app.dependency_overrides[get_accounting_session_factory] = lambda: None
+    return app
+
+
+@respx.mock
+async def test_promote_twin_persists_all_hypotheses_monitors_and_ontology(
+    db_session: AsyncSession,
+    test_settings: Settings,
+) -> None:
+    """Multi-hypothesis + multi-monitor promotion persists everything plus ontology metadata."""
+    ids = itertools.count(1)
+    register_route = respx.post("https://api.parallel.ai/v1/monitors").mock(
+        side_effect=lambda _request: httpx.Response(
+            200,
+            json={"monitor_id": f"par_mon_multi_{next(ids)}", "status": "active"},
+        )
+    )
+    app = _promote_app(db_session, test_settings)
+
+    payload: dict[str, Any] = {
+        "name": "Round Rock Infill Logistics Note",
+        "asset_class": "Industrial",
+        "market": "Austin, TX",
+        "thesis_summary": "Public CMBS filings point to an opportunistic note purchase.",
+        "deal_type": "distressed_debt_cmbs",
+        "strategy": "credit_debt",
+        "role": "lender_note_buyer",
+        "scale_and_basis": "$48M / $185 per SF",
+        "counterparty": "Prologis",
+        "hypotheses": [
+            {
+                "title": "Austin industrial CMBS special servicing volume exceeds 4% of balance",
+                "category": "debt",
+                "initial_prob": 0.62,
+                "breach_threshold": 0.55,
+                "direction": "above",
+            },
+            {
+                "title": "Note trades at more than 15% discount to unpaid principal balance",
+                "category": "valuation",
+                "initial_prob": 0.58,
+                "breach_threshold": 0.40,
+                "direction": "below",
+            },
+            {
+                "title": "Submarket vacancy stays below 8% through the next four quarters",
+                "category": "supply",
+                "initial_prob": 0.64,
+                "breach_threshold": 0.45,
+                "direction": "below",
+            },
+        ],
+        "monitors": [
+            {
+                "name": "Austin CMBS Special Servicing Notices",
+                "query": "Austin industrial CMBS special servicing notice remittance report",
+                "frequency": "1d",
+            },
+            {
+                "name": "Travis County Trustee Foreclosures",
+                "query": "Travis County trustee foreclosure notice industrial warehouse",
+                "frequency": "6h",
+            },
+        ],
+        "register_parallel_monitor": True,
+    }
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        unlock = await client.post("/api/auth/unlock", json={"access_code": "test-secret-code"})
+        assert unlock.status_code == 200
+        res = await client.post("/api/twins/promote", json=payload)
+        assert res.status_code == 201
+        detail = res.json()
+
+    assert len(detail["hypotheses"]) == 3
+    assert {h["title"] for h in detail["hypotheses"]} == {h["title"] for h in payload["hypotheses"]}
+    assert all(len(h["history"]) == 1 for h in detail["hypotheses"])
+
+    assert len(detail["monitors"]) == 2
+    monitors_by_name = {m["name"]: m for m in detail["monitors"]}
+    assert set(monitors_by_name) == {
+        "Austin CMBS Special Servicing Notices",
+        "Travis County Trustee Foreclosures",
+    }
+    assert monitors_by_name["Austin CMBS Special Servicing Notices"]["frequency"] == "1d"
+    assert monitors_by_name["Travis County Trustee Foreclosures"]["frequency"] == "6h"
+    assert all(m["status"] == "active" for m in detail["monitors"])
+    assert len({m["parallel_monitor_id"] for m in detail["monitors"]}) == 2
+    assert register_route.call_count == 2
+
+    assert detail["metadata_json"] == {
+        "promoted_via": "api",
+        "deal_type": "distressed_debt_cmbs",
+        "strategy": "credit_debt",
+        "role": "lender_note_buyer",
+        "scale_and_basis": "$48M / $185 per SF",
+        "counterparty": "Prologis",
+    }
+
+    assert await db_session.scalar(select(func.count(Twin.id))) == 1
+    assert await db_session.scalar(select(func.count(Hypothesis.id))) == 3
+    assert await db_session.scalar(select(func.count(Monitor.id))) == 2
+
+
+async def test_promote_twin_legacy_single_monitor_query_stays_backward_compatible(
+    db_session: AsyncSession,
+    test_settings: Settings,
+) -> None:
+    """Legacy monitor_name/monitor_query promotion still creates one monitor and no ontology."""
+    app = _promote_app(db_session, test_settings)
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        unlock = await client.post("/api/auth/unlock", json={"access_code": "test-secret-code"})
+        assert unlock.status_code == 200
+        res = await client.post(
+            "/api/twins/promote",
+            json={
+                "name": "Legacy Single Monitor Park",
+                "asset_class": "Industrial",
+                "market": "Houston, TX",
+                "thesis_summary": "Legacy payload without structured deal ontology fields.",
+                "monitor_name": "Houston Permit Watch",
+                "monitor_query": "Houston industrial warehouse permit filings",
+                "monitor_frequency": "1w",
+                "register_parallel_monitor": False,
+            },
+        )
+        assert res.status_code == 201
+        detail = res.json()
+
+    assert len(detail["monitors"]) == 1
+    monitor = detail["monitors"][0]
+    assert monitor["name"] == "Houston Permit Watch"
+    assert monitor["query"] == "Houston industrial warehouse permit filings"
+    assert monitor["frequency"] == "1w"
+    assert monitor["status"] == "unregistered"
+    assert detail["metadata_json"] == {"promoted_via": "api"}
+
+
+@respx.mock
+async def test_promote_twin_multi_monitor_registration_failure_cancels_created_monitors(
+    db_session: AsyncSession,
+    test_settings: Settings,
+) -> None:
+    """If a later monitor registration fails, all previously created monitors are cancelled."""
+    calls = itertools.count(1)
+
+    def _register(request: httpx.Request) -> httpx.Response:
+        index = next(calls)
+        if index == 1:
+            return httpx.Response(200, json={"monitor_id": "par_mon_first_ok", "status": "active"})
+        return httpx.Response(500, json={"error": "upstream down"})
+
+    respx.post("https://api.parallel.ai/v1/monitors").mock(side_effect=_register)
+    cancel_route = respx.post("https://api.parallel.ai/v1/monitors/par_mon_first_ok/cancel").mock(
+        return_value=httpx.Response(
+            200, json={"monitor_id": "par_mon_first_ok", "status": "cancelled"}
+        )
+    )
+    app = _promote_app(db_session, test_settings)
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        unlock = await client.post("/api/auth/unlock", json={"access_code": "test-secret-code"})
+        assert unlock.status_code == 200
+        res = await client.post(
+            "/api/twins/promote",
+            json={
+                "name": "Partial Registration Park",
+                "asset_class": "Industrial",
+                "market": "Houston, TX",
+                "thesis_summary": "Verify multi-monitor registration failure compensation.",
+                "monitors": [
+                    {"name": "First Monitor", "query": "Houston industrial permit filings"},
+                    {"name": "Second Monitor", "query": "Houston industrial zoning dockets"},
+                ],
+                "register_parallel_monitor": True,
+            },
+        )
+        assert res.status_code == 502
+
+    assert cancel_route.call_count == 1
+    assert await db_session.scalar(select(func.count(Twin.id))) == 0
+    assert await db_session.scalar(select(func.count(Monitor.id))) == 0
+
+
+# ---------------------------------------------------------------------------
 # Finding 9: Reject "." in _sanitize_path_segment
 # ---------------------------------------------------------------------------
 
@@ -873,7 +1095,7 @@ def test_sanitize_path_segment_allows_valid_ids() -> None:
 def test_strict_http_url_validation_across_schemas(bad_url: str) -> None:
     """Reject non-http(s), empty-netloc, whitespace, and >2048-char URLs across schemas."""
     with pytest.raises(ValidationError):
-        ScreenerRequest(deal_prompt="Valid deal prompt", public_urls=[bad_url])
+        ScreenerRequest(**_valid_screener_kwargs(), public_urls=[bad_url])
     with pytest.raises(ValidationError):
         PublicCitation(title="Bad Source", url=bad_url)
     with pytest.raises(ValidationError):
@@ -964,6 +1186,6 @@ async def test_seed_showcase_acquires_advisory_lock_on_postgres(
     monkeypatch.setattr(db_session, "execute", _intercept_execute)
 
     summary = await module.seed_showcase_data(db_session)
-    assert summary.twins_created == 5
+    assert summary.public_entities_created == 6
     assert len(executed_sql) == 1
     assert "pg_advisory_xact_lock" in executed_sql[0]

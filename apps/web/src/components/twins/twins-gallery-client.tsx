@@ -11,6 +11,7 @@ import {
   Activity,
   AlertOctagon,
   ArrowUpRight,
+  BookOpen,
   Building2,
   Plus,
   Radio,
@@ -321,33 +322,40 @@ export function TwinsGalleryClient({
 
       {/* Deal Digital Twin Cards */}
       {twins.length === 0 ? (
-        <Card>
+        <Card className="border-dashed">
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
               <Building2 className="h-4 w-4 text-muted-foreground" />
-              No Deal Digital Twins Available Yet
+              No Deal Digital Twins Yet
             </CardTitle>
             <CardDescription>
-              The database schema is online and ready. Promote a public deal now or run a 60-second
-              Red-Team Screen to populate your monitored portfolio.
+              Run a 60-second public red-team screen on one of five real public deal presets, then
+              promote the screened deal to track its hypotheses and always-on public monitors.
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-wrap gap-2">
-            <Button type="button" size="sm" onClick={() => setModalOpen(true)}>
-              <Plus className="h-4 w-4" />
-              Promote Public Deal
-            </Button>
             <Link
               href="/screen"
-              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-3 text-xs font-medium transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="inline-flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <ShieldAlert className="h-3.5 w-3.5" />
-              Open Red-Team Screener
+              Screen a Public Deal Preset
+            </Link>
+            <Button type="button" variant="outline" size="sm" onClick={() => setModalOpen(true)}>
+              <Plus className="h-4 w-4" />
+              Promote a Public Deal
+            </Button>
+            <Link
+              href="/guide"
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-3 text-xs font-medium transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <BookOpen className="h-3.5 w-3.5" />
+              Read the Guide
             </Link>
           </CardContent>
         </Card>
       ) : filteredTwins.length === 0 ? (
-        <Card>
+        <Card className="border-dashed">
           <CardHeader>
             <CardTitle className="text-base">
               No {selectedAssetClass} Twins Currently Tracked
@@ -356,7 +364,7 @@ export function TwinsGalleryClient({
               Clear the filter or promote a new {selectedAssetClass} deal using public filings.
             </CardDescription>
           </CardHeader>
-          <CardContent>
+          <CardContent className="flex flex-wrap gap-2">
             <Button
               type="button"
               variant="outline"
@@ -365,6 +373,13 @@ export function TwinsGalleryClient({
             >
               Show All Asset Classes
             </Button>
+            <Link
+              href="/screen"
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-3 text-xs font-medium transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <ShieldAlert className="h-3.5 w-3.5" />
+              Screen a {selectedAssetClass} Deal
+            </Link>
           </CardContent>
         </Card>
       ) : (

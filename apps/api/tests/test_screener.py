@@ -13,6 +13,7 @@ from typing import Any
 import httpx
 import pytest
 import respx
+from pydantic import ValidationError
 from pydantic_ai import Agent
 from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
@@ -49,12 +50,31 @@ from shadowbook.parallel import (
 from shadowbook.schemas.screener import ScreenerReport, ScreenerRequest
 
 
+def _screen_payload(**overrides: Any) -> dict[str, Any]:
+    """Valid structured ScreenerRequest payload with overridable fields."""
+    payload: dict[str, Any] = {
+        "deal_prompt": "Acquire the 420k SF infill warehouse at 100 Logistics Way, Round Rock, TX",
+        "deal_type": "single_asset_acquisition",
+        "strategy": "value_add",
+        "asset_class": "Industrial",
+        "market": "Austin, TX",
+        "thesis_angle": "I-35 North supply growth decelerates over the next four quarters",
+        "role": "equity_buyer",
+        "public_urls": [],
+    }
+    payload.update(overrides)
+    return payload
+
+
 def _sample_report_dict() -> dict[str, Any]:
     return {
         "deal_name": "North Tech Corridor Logistics Hub",
         "asset_class": "Industrial",
         "market": "Austin, TX",
         "submarket": "Round Rock / I-35 North",
+        "deal_type": "single_asset_acquisition",
+        "strategy": "value_add",
+        "role": "equity_buyer",
         "verdict": "caution",
         "conviction_score": 68,
         "thesis_summary": (
@@ -347,10 +367,15 @@ async def test_parallel_tools_graceful_spend_cap_and_extract(
             on_citation=_collect_citation,
         )
         req = ScreenerRequest(
-            deal_prompt="Scottsdale Power Center retail acquisition",
-            asset_class="Retail",
-            market="Phoenix, AZ",
-            public_urls=["https://example.org/sec-10k"],
+            **_screen_payload(
+                deal_prompt="Scottsdale Power Center retail acquisition from a public REIT",
+                deal_type="single_asset_acquisition",
+                strategy="core_plus",
+                asset_class="Retail",
+                market="Phoenix, AZ",
+                thesis_angle="Phoenix retail rents re-rate as grocer tenant demand firms up",
+                public_urls=["https://example.org/sec-10k"],
+            )
         )
         report, run = await run_public_screener(
             req,
@@ -432,7 +457,7 @@ async def test_parallel_tools_graceful_spend_cap_and_extract(
     try:
         deps = ShadowDeps(db=db_session, parallel=capped_parallel, settings=tight_settings)
         report, _ = await run_public_screener(
-            ScreenerRequest(deal_prompt="Austin Industrial Cap Test", asset_class="Industrial"),
+            ScreenerRequest(**_screen_payload(market="Austin, TX")),
             deps,
             model=FunctionModel(_capped_model),
         )
@@ -452,7 +477,7 @@ async def test_screener_agent_with_test_model(
         deps = ShadowDeps(db=db_session, parallel=parallel, settings=test_settings)
         # call_tools=[] avoids hitting unmocked Parallel HTTP while testing TestModel output schema
         report, run = await run_public_screener(
-            ScreenerRequest(deal_prompt="TestModel Industrial Screening", asset_class="Industrial"),
+            ScreenerRequest(**_screen_payload()),
             deps,
             model=TestModel(call_tools=[]),
         )
@@ -499,13 +524,10 @@ async def test_screen_sse_endpoint_auth_stream_persistence_and_recent(
         db_session_factory if use_postgres else None
     )
 
-    payload = {
-        "deal_prompt": "North Tech Corridor 420k SF industrial facility in Round Rock, TX",
-        "asset_class": "Industrial",
-        "market": "Austin, TX",
-        "thesis_angle": "Test supply deceleration along I-35 North",
-        "public_urls": [],
-    }
+    payload = _screen_payload(
+        deal_prompt="North Tech Corridor 420k SF industrial facility in Round Rock, TX",
+        thesis_angle="Test supply deceleration along I-35 North over the next four quarters",
+    )
 
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
@@ -540,6 +562,9 @@ async def test_screen_sse_endpoint_auth_stream_persistence_and_recent(
         assert parsed_report.deal_name == "North Tech Corridor Logistics Hub"
         assert parsed_report.verdict == "caution"
         assert parsed_report.conviction_score == 68
+        assert parsed_report.deal_type == "single_asset_acquisition"
+        assert parsed_report.strategy == "value_add"
+        assert parsed_report.role == "equity_buyer"
 
         done_event = next(data for name, data in events if name == "done")
         assert done_event["status"] == "completed"
@@ -603,10 +628,10 @@ async def test_screen_sse_emits_error_event_on_agent_failure(
 
         res = await client.post(
             "/api/screen",
-            json={
-                "deal_prompt": "Simulated failure check in Austin, TX",
-                "asset_class": "Industrial",
-            },
+            json=_screen_payload(
+                deal_prompt="Simulated failure check for a warehouse in Austin, TX",
+                thesis_angle="Simulated upstream outage path for a structured deal screen",
+            ),
         )
         assert res.status_code == 200
         events = _parse_sse_events(res.text)
@@ -660,10 +685,14 @@ async def test_screen_sse_emits_timeout_error_event(
 
         res = await client.post(
             "/api/screen",
-            json={
-                "deal_prompt": "Simulated timeout check in Charlotte, NC",
-                "asset_class": "Multifamily",
-            },
+            json=_screen_payload(
+                asset_class="Multifamily",
+                market="Charlotte, NC",
+                deal_type="development_land",
+                strategy="opportunistic",
+                deal_prompt="Simulated timeout check for a Charlotte multifamily development site",
+                thesis_angle="Simulated synthesis timeout path for a structured deal screen",
+            ),
         )
         assert res.status_code == 200
         events = _parse_sse_events(res.text)
@@ -677,7 +706,7 @@ async def test_seed_showcase_idempotency(
     db_session: AsyncSession,
     api_client: httpx.AsyncClient,
 ) -> None:
-    """Running seed_showcase_data twice produces exact expected counts and zero duplicates."""
+    """Seeding creates only the 6 verified public entities and is idempotent on re-run."""
     seeder = _load_seed_showcase_module()
 
     async def _table_counts() -> dict[str, int]:
@@ -701,53 +730,141 @@ async def test_seed_showcase_idempotency(
     first = await seeder.seed_showcase_data(db_session)
     counts_after_first = await _table_counts()
 
-    assert first.twins_created == 5
-    assert counts_after_first["twins"] == 5
-    assert counts_after_first["public_entities"] == 5
-    assert counts_after_first["hypotheses"] == 15
-    assert counts_after_first["hypothesis_history"] >= 50
-    assert counts_after_first["monitors"] >= 9
-    assert counts_after_first["events"] == 15
-    assert counts_after_first["alt_data_snapshots"] == 25
-    assert counts_after_first["agent_runs"] == 5
-    assert counts_after_first["api_usage_ledger"] == 10
-    assert counts_after_first["feedback"] == 4
+    assert first.public_entities_created == 6
+    assert counts_after_first["public_entities"] == 6
+    assert counts_after_first["twins"] == 0
+    assert counts_after_first["hypotheses"] == 0
+    assert counts_after_first["hypothesis_history"] == 0
+    assert counts_after_first["monitors"] == 0
+    assert counts_after_first["events"] == 0
+    assert counts_after_first["alt_data_snapshots"] == 0
+    assert counts_after_first["agent_runs"] == 0
+    assert counts_after_first["api_usage_ledger"] == 0
+    assert counts_after_first["feedback"] == 0
 
-    # Verify all 5 Alt-Data Radar signal types exist
-    signal_types = set(
-        (await db_session.execute(select(AltDataSnapshot.signal_type).distinct())).scalars().all()
+    # Only the 6 verified public REIT entities are seeded.
+    tickers = set(
+        (await db_session.execute(select(PublicEntity.ticker).distinct())).scalars().all()
     )
-    assert signal_types == {
-        "permits",
-        "zoning",
-        "sec_filings",
-        "hiring_velocity",
-        "cmbs_distress",
-    }
+    assert tickers == {"PLD", "EQIX", "VMRK", "MAA", "BXP", "SPG"}
 
     # Second run must create zero new rows and preserve exact counts
     second = await seeder.seed_showcase_data(db_session)
     counts_after_second = await _table_counts()
 
-    assert second.twins_created == 0
-    assert second.hypotheses_created == 0
-    assert second.hypothesis_history_created == 0
-    assert second.monitors_created == 0
-    assert second.events_created == 0
     assert second.public_entities_created == 0
-    assert second.alt_data_snapshots_created == 0
-    assert second.agent_runs_created == 0
-    assert second.api_usage_ledger_created == 0
-    assert second.feedback_created == 0
     assert counts_after_second == counts_after_first
 
-    # Verify read-only API endpoints reflect seeded data cleanly
+    # Verify read-only API endpoints reflect the seeded public-data state cleanly
     twins_res = await api_client.get("/api/twins", params={"showcase_only": "true"})
     assert twins_res.status_code == 200
-    assert twins_res.json()["total"] == 5
+    assert twins_res.json()["total"] == 0
 
     recent_res = await api_client.get("/api/screen/recent")
     assert recent_res.status_code == 200
-    recent_data = recent_res.json()
-    assert recent_data["total"] == 3
-    assert all(item["report"] is not None for item in recent_data["items"])
+    assert recent_res.json()["total"] == 0
+
+
+# ---------------------------------------------------------------------------
+# Structured deal screener validation & backward compatibility
+# ---------------------------------------------------------------------------
+
+
+def test_screener_request_accepts_valid_structured_deal() -> None:
+    """A fully specified structured deal validates and normalizes whitespace."""
+    request = ScreenerRequest(
+        deal_prompt="  Acquire the 420k SF infill warehouse at 100 Logistics Way, Round Rock TX  ",
+        deal_type="distressed_debt_cmbs",
+        strategy="credit_debt",
+        asset_class="  Industrial  ",
+        market="  Austin, TX  ",
+        thesis_angle="  CMBS special servicing volume in Austin rises over the next 12 months  ",
+        role="lender_note_buyer",
+        scale_and_basis="  $48M / $185 per SF  ",
+        counterparty="   ",
+        public_urls=["https://example.org/cmbs/remittance-2025"],
+    )
+    assert request.asset_class == "Industrial"
+    assert request.market == "Austin, TX"
+    assert request.thesis_angle.startswith("CMBS special servicing")
+    assert request.role == "lender_note_buyer"
+    assert request.scale_and_basis == "$48M / $185 per SF"
+    assert request.counterparty is None
+    assert request.public_urls == ["https://example.org/cmbs/remittance-2025"]
+
+    # role and optional fields are defaulted for minimal valid payloads
+    minimal = ScreenerRequest(**_screen_payload())
+    assert minimal.role == "equity_buyer"
+    assert minimal.scale_and_basis is None
+    assert minimal.counterparty is None
+
+
+@pytest.mark.parametrize(
+    "bad_prompt",
+    [
+        "Austin industrial",
+        "Prologis",
+        "Prologis ticker PLD",
+        "Dallas multifamily supply",
+        "short",
+        "   Austin industrial    ",
+    ],
+)
+def test_screener_request_rejects_bare_market_sector_or_ticker(bad_prompt: str) -> None:
+    """Bare market/sector/ticker queries (<4 words or <15 chars) are rejected."""
+    with pytest.raises(ValidationError):
+        ScreenerRequest(**_screen_payload(deal_prompt=bad_prompt))
+
+
+@pytest.mark.parametrize(
+    ("field", "bad_value"),
+    [
+        ("deal_type", "office_flip"),
+        ("strategy", "yolo"),
+        ("role", "landlord"),
+        ("asset_class", "X"),
+        ("asset_class", "  x  "),
+        ("market", " "),
+        ("market", "  x  "),
+        ("thesis_angle", "Too short thesis"),
+        ("thesis_angle", "   short thesis" + " " * 20),
+        ("scale_and_basis", "x" * 301),
+    ],
+)
+def test_screener_request_rejects_invalid_field_values(field: str, bad_value: str) -> None:
+    """Invalid enum values, too-short fields, and oversized optionals are rejected."""
+    with pytest.raises(ValidationError):
+        ScreenerRequest(**_screen_payload(**{field: bad_value}))
+
+
+@pytest.mark.parametrize(
+    "missing_field",
+    ["deal_prompt", "deal_type", "strategy", "asset_class", "market", "thesis_angle"],
+)
+def test_screener_request_requires_structured_deal_fields(missing_field: str) -> None:
+    """Every structured deal field is required; omitting any one fails validation."""
+    payload = _screen_payload()
+    payload.pop(missing_field)
+    with pytest.raises(ValidationError):
+        ScreenerRequest(**payload)
+
+
+def test_legacy_archived_screener_report_deserializes_without_ontology() -> None:
+    """Archived agent_runs.output_json rows without deal_type/strategy/role still validate."""
+    legacy_report = {
+        "deal_name": "Legacy Archived Deal",
+        "asset_class": "Industrial",
+        "market": "Austin, TX",
+        "verdict": "proceed",
+        "conviction_score": 71,
+        "thesis_summary": "Archived report created before the structured deal ontology existed.",
+        "red_flags": [],
+        "proposed_hypotheses": [],
+        "suggested_monitors": [],
+        "public_citations": [],
+    }
+    parsed = ScreenerReport.model_validate(legacy_report)
+    assert parsed.deal_type is None
+    assert parsed.strategy is None
+    assert parsed.role is None
+    assert parsed.deal_name == "Legacy Archived Deal"

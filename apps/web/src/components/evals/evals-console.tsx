@@ -10,12 +10,15 @@ import {
   Activity,
   AlertTriangle,
   BarChart3,
+  BookOpen,
   CheckCircle2,
   Cpu,
   DollarSign,
   RefreshCw,
+  ShieldAlert,
   ShieldCheck,
 } from "lucide-react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -35,6 +38,11 @@ const DAY_WINDOWS = [7, 30, 90] as const;
 const DEFAULT_DAYS = 30;
 const NOTES_PREVIEW_COUNT = 5;
 const RUNS_PREVIEW_COUNT = 10;
+
+const EMPTY_STATE_LINK_CLASS =
+  "inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-3 text-xs font-medium transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+const EMPTY_STATE_PRIMARY_LINK_CLASS =
+  "inline-flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 function parseDaysParam(raw: string | null): number {
   const parsed = Number.parseInt(raw ?? "", 10);
@@ -404,10 +412,21 @@ export function EvalsConsole({ initialData, initialDays }: EvalsConsoleProps) {
               <div className="flex h-64 flex-col items-center justify-center rounded-md border border-dashed border-border bg-muted/20 p-6 text-center">
                 <Activity className="h-6 w-6 text-muted-foreground" />
                 <p className="mt-2 text-sm font-medium">No API Spend Recorded Yet</p>
-                <p className="mt-1 max-w-md text-xs text-muted-foreground">
-                  Spend bars will populate automatically once Parallel search/monitor calls or
-                  OpenRouter agent runs execute within the selected {committedDays}-day window.
+                <p className="mt-1 max-w-md text-xs leading-relaxed text-muted-foreground">
+                  Spend bars populate automatically once Parallel search/monitor calls or OpenRouter
+                  agent runs execute within the selected {committedDays}-day window. Run a public
+                  screen on one of the five real deal presets to record your first run.
                 </p>
+                <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+                  <Link href="/screen" className={EMPTY_STATE_PRIMARY_LINK_CLASS}>
+                    <ShieldAlert className="h-3.5 w-3.5" />
+                    Screen a Public Deal Preset
+                  </Link>
+                  <Link href="/guide" className={EMPTY_STATE_LINK_CLASS}>
+                    <BookOpen className="h-3.5 w-3.5" />
+                    Read the Guide
+                  </Link>
+                </div>
               </div>
             ) : (
               <div className="h-72 w-full">
@@ -549,8 +568,21 @@ export function EvalsConsole({ initialData, initialDays }: EvalsConsoleProps) {
         defaultOpen
       >
         {recentRuns.length === 0 ? (
-          <div className="rounded-md border border-dashed border-border p-6 text-center text-xs text-muted-foreground">
-            No agent runs recorded within the past {committedDays} days.
+          <div className="rounded-md border border-dashed border-border p-6 text-center text-xs leading-relaxed text-muted-foreground">
+            <p>
+              No agent runs recorded within the past {committedDays} days. Run a 60-second public
+              red-team screen to capture your first cited, cost-tracked run.
+            </p>
+            <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+              <Link href="/screen" className={EMPTY_STATE_LINK_CLASS}>
+                <ShieldAlert className="h-3.5 w-3.5" />
+                Open Red-Team Screener
+              </Link>
+              <Link href="/guide" className={EMPTY_STATE_LINK_CLASS}>
+                <BookOpen className="h-3.5 w-3.5" />
+                Read the Guide
+              </Link>
+            </div>
           </div>
         ) : (
           <>

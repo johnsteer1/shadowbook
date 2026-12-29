@@ -68,7 +68,11 @@ test("screener preserves form, live SSE progress, and completed report across ro
   });
 
   await page.goto("/screen", { waitUntil: "networkidle" });
-  await page.getByRole("button", { name: "Sunbelt Multifamily" }).click();
+  const newScreenBtn = page.getByRole("button", { name: /New Screen/i });
+  if ((await newScreenBtn.count()) > 0) {
+    await newScreenBtn.click();
+  }
+  await page.getByRole("button", { name: "Industrial Lease-Up · Terreno" }).click();
 
   const promptBefore = await page.locator("textarea").first().inputValue();
   expect(promptBefore.length).toBeGreaterThan(20);
@@ -137,13 +141,13 @@ test("selecting a recent screen syncs ?run= URL param and survives full page rel
 test("mobile viewport has accessible navigation and zero horizontal overflow", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
 
-  for (const route of ["/", "/screen", "/radar", "/evals"]) {
+  for (const route of ["/", "/screen", "/radar", "/evals", "/guide"]) {
     await page.goto(route, { waitUntil: "networkidle" });
 
-    // Mobile nav strip exposes all 4 primary routes
+    // Mobile nav strip exposes all 5 primary routes
     const mobileNav = page.getByRole("navigation", { name: "Mobile navigation" });
     await expect(mobileNav).toBeVisible();
-    await expect(mobileNav.locator("a")).toHaveCount(4);
+    await expect(mobileNav.locator("a")).toHaveCount(5);
 
     // No horizontal page overflow
     const overflow = await page.evaluate(() => ({
@@ -221,7 +225,7 @@ test("tablet, laptop, desktop, and ultrawide viewports render without horizontal
 
   for (const vp of viewports) {
     await page.setViewportSize({ width: vp.width, height: vp.height });
-    for (const route of ["/", "/screen", "/radar", "/evals"]) {
+    for (const route of ["/", "/screen", "/radar", "/evals", "/guide"]) {
       await page.goto(route, { waitUntil: "networkidle" });
       const overflow = await page.evaluate(() => ({
         scrollWidth: document.documentElement.scrollWidth,
