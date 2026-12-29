@@ -352,6 +352,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/twins/{slug}/deep-research/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stream Twin Deep Research
+         * @description Stream a public-data deep-research refresh and triage pass as Server-Sent Events.
+         */
+        post: operations["streamTwinDeepResearch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/webhooks/graph-mail": {
         parameters: {
             query?: never;
@@ -754,6 +774,27 @@ export interface components {
             spend: components["schemas"]["SpendMetrics"];
         };
         /**
+         * EventHypothesisDelta
+         * @description Probability revision recorded by triage for a single underwriting hypothesis.
+         */
+        EventHypothesisDelta: {
+            /** Delta */
+            delta: number;
+            /**
+             * Hypothesis Id
+             * Format: uuid
+             */
+            hypothesis_id: string;
+            /** Hypothesis Title */
+            hypothesis_title: string;
+            /** New Prob */
+            new_prob: number;
+            /** Previous Prob */
+            previous_prob: number;
+            /** Status */
+            status: string;
+        };
+        /**
          * EventSummary
          * @description Market signal or alert event on a twin timeline.
          */
@@ -762,6 +803,8 @@ export interface components {
             citations?: {
                 [key: string]: unknown;
             }[];
+            /** Hypothesis Deltas */
+            hypothesis_deltas?: components["schemas"]["EventHypothesisDelta"][];
             /**
              * Id
              * Format: uuid
@@ -774,6 +817,8 @@ export interface components {
              * Format: date-time
              */
             occurred_at: string;
+            /** Recommended Action */
+            recommended_action?: string | null;
             /** Severity */
             severity: string;
             /** Source */
@@ -2669,6 +2714,56 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["DeepResearchResponse"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    streamTwinDeepResearch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["DeepResearchRequest"];
+            };
+        };
+        responses: {
+            /** @description Server-Sent Events stream of phase, result, done, or error. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                    "text/event-stream": string;
+                };
+            };
+            /** @description Paid trigger requires valid Shadowbook access cookie. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unknown Deal Digital Twin slug. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

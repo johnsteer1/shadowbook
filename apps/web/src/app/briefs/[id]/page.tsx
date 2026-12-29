@@ -1,7 +1,14 @@
 import { PrintBriefButton } from "@/components/briefs/print-brief-button";
+import { AgentProse } from "@/components/ui/agent-prose";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { type ApiSchemas, createServerApiClient } from "@/lib/api/client";
+import {
+  cleanCitationExcerpt,
+  formatSourceDomain,
+  looksLikeRawScrapeDump,
+  stripMarkdown,
+} from "@/lib/text-format";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -110,6 +117,22 @@ function severityAccentClass(severity: string): string {
   return "border-l-2 border-l-border";
 }
 
+/**
+ * Legacy `Event.summary` rows can hold raw PDF/OCR scrape dumps. Collapse those into clean
+ * copy before rendering; genuine markdown agent output is passed through untouched.
+ */
+function sanitizeAgentText(text: string | null | undefined): string {
+  const trimmed = (text ?? "").trim();
+  if (!trimmed) return "";
+  return looksLikeRawScrapeDump(trimmed) ? cleanCitationExcerpt(trimmed) : trimmed;
+}
+
+function citationLabel(title: string, url: string | null | undefined): string {
+  const label = stripMarkdown(title ?? "");
+  if (label) return label;
+  return url ? formatSourceDomain(url) : "Public source";
+}
+
 export default async function PermalinkBriefPage({
   params,
 }: {
@@ -157,6 +180,14 @@ export default async function PermalinkBriefPage({
   const hypotheses = brief.hypotheses ?? [];
   const keyEvents = brief.key_events ?? [];
   const highlights = brief.executive_highlights ?? [];
+  // Highlights are stored as plain strings and can legitimately repeat; attach an occurrence
+  // suffix so React keys stay unique without relying on array indices.
+  const highlightRows = highlights.reduce<{ line: string; key: string }[]>((rows, line) => {
+    const occurrence = rows.filter((row) => row.line === line).length;
+    rows.push({ line, key: occurrence === 0 ? line : `${line}::${occurrence}` });
+    return rows;
+  }, []);
+  const thesisSummary = sanitizeAgentText(brief.thesis_summary);
   const sourceUrls = (brief.public_source_urls ?? [])
     .map((url) => url.trim())
     .filter(isSafeHttpUrl);
@@ -241,16 +272,20 @@ export default async function PermalinkBriefPage({
         <h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">
           Underwriting Thesis &amp; Executive Highlights
         </h2>
-        <p className="mt-3 text-sm leading-relaxed text-foreground">
-          {brief.thesis_summary || "No thesis summary recorded for this brief."}
-        </p>
+        {thesisSummary ? (
+          <AgentProse content={thesisSummary} maxMeasure className="mt-3" />
+        ) : (
+          <p className="mt-3 text-sm leading-relaxed text-foreground">
+            No thesis summary recorded for this brief.
+          </p>
+        )}
 
-        {highlights.length > 0 ? (
+        {highlightRows.length > 0 ? (
           <ul className="mt-4 space-y-2 border-t border-border pt-4 text-sm text-foreground">
-            {highlights.map((line) => (
-              <li key={line} className="flex items-start gap-2.5">
+            {highlightRows.map((row) => (
+              <li key={row.key} className="flex items-start gap-2.5">
                 <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-zinc-900" />
-                <span>{line}</span>
+                <span>{row.line}</span>
               </li>
             ))}
           </ul>
@@ -291,8 +326,12 @@ export default async function PermalinkBriefPage({
                   <tr key={hyp.id} className="break-inside-avoid align-top">
                     <td className="py-3 pr-3">
                       <p className="font-medium text-foreground">{hyp.title}</p>
-                      {hyp.evidence_summary ? (
-                        <p className="mt-1 text-muted-foreground">{hyp.evidence_summary}</p>
+                      {hyp.evidence_summary?.trim() ? (
+                        <AgentProse
+                          content={hyp.evidence_summary}
+                          size="xs"
+                          className="mt-1 text-muted-foreground"
+                        />
                       ) : null}
                     </td>
                     <td className="whitespace-nowrap py-3 pr-3 uppercase text-muted-foreground">
@@ -329,6 +368,7 @@ export default async function PermalinkBriefPage({
           <div className="mt-4 space-y-4">
             {keyEvents.map((ev) => {
               const citations = ev.citations ?? [];
+              const eventSummary = sanitizeAgentText(ev.summary);
               return (
                 <div
                   key={ev.id}
@@ -347,10 +387,12 @@ export default async function PermalinkBriefPage({
                   </div>
 
                   <h3 className="mt-2 text-sm font-semibold text-foreground">{ev.title}</h3>
-                  {ev.summary ? (
-                    <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                      {ev.summary}
-                    </p>
+                  {eventSummary ? (
+                    <AgentProse
+                      content={eventSummary}
+                      size="xs"
+                      className="mt-1 text-muted-foreground"
+                    />
                   ) : null}
 
                   {citations.length > 0 ? (
@@ -370,18 +412,21 @@ export default async function PermalinkBriefPage({
                               href={cit.url.trim()}
                               target="_blank"
                               rel="noopener noreferrer"
-                              title={cit.url.trim()}
-                              className="inline-flex items-center gap-1 rounded border border-border bg-background px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-accent"
+                              title={`${citationLabel(cit.title, cit.url)} — ${cit.url.trim()}`}
+                              className="inline-flex max-w-[260px] items-center gap-1 rounded border border-border bg-background px-2 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:bg-accent sm:max-w-[340px]"
                             >
-                              {cit.title}
-                              <ExternalLink className="h-3 w-3 text-muted-foreground" />
+                              <span className="truncate">{citationLabel(cit.title, cit.url)}</span>
+                              <span className="shrink-0 font-mono text-[10px] font-normal text-muted-foreground">
+                                {formatSourceDomain(cit.url)}
+                              </span>
+                              <ExternalLink className="h-3 w-3 shrink-0 text-muted-foreground" />
                             </a>
                           ) : (
                             <span
                               key={`${ev.id}-cit-${idx}`}
-                              className="inline-flex items-center rounded border border-border bg-background px-2 py-0.5 text-[11px] text-muted-foreground"
+                              className="inline-flex max-w-[260px] items-center rounded border border-border bg-background px-2 py-0.5 text-[11px] text-muted-foreground sm:max-w-[340px]"
                             >
-                              {cit.title}
+                              <span className="truncate">{citationLabel(cit.title, cit.url)}</span>
                             </span>
                           ),
                         )}

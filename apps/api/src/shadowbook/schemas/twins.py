@@ -63,6 +63,17 @@ class MonitorSummary(BaseModel):
     last_triggered_at: datetime | None = None
 
 
+class EventHypothesisDelta(BaseModel):
+    """Probability revision recorded by triage for a single underwriting hypothesis."""
+
+    hypothesis_id: uuid.UUID
+    hypothesis_title: str
+    previous_prob: float
+    new_prob: float
+    delta: float
+    status: str
+
+
 class EventSummary(BaseModel):
     """Market signal or alert event on a twin timeline."""
 
@@ -78,6 +89,9 @@ class EventSummary(BaseModel):
     citations: list[dict[str, Any]] = Field(default_factory=list)
     triage_status: str
     occurred_at: datetime
+    # Populated from event.raw_payload["triage"]; absent on pre-triage or legacy rows.
+    recommended_action: str | None = None
+    hypothesis_deltas: list[EventHypothesisDelta] = Field(default_factory=list)
 
 
 class TwinSummary(BaseModel):

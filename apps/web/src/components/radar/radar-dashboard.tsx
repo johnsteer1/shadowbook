@@ -706,7 +706,7 @@ export function RadarDashboard({
       </Card>
 
       {/* Public Evidence Ledger + Tracked Public Entities */}
-      <div className="grid gap-6 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <CollapsibleSection
           title="Public Evidence Ledger"
           description="Raw time-series observations with source citations"
@@ -814,6 +814,7 @@ export function RadarDashboard({
           icon={<Building2 className="h-4 w-4" />}
           count={entities.length}
           defaultOpen
+          className="min-w-0"
         >
           {entities.length === 0 ? (
             <div className="rounded-md border border-dashed border-border p-6 text-center text-xs leading-relaxed text-muted-foreground">

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Any
 
 from pydantic_ai import Agent
 from pydantic_ai.models import Model
@@ -24,21 +26,32 @@ from shadowbook.parallel.client import ParallelClient
 from shadowbook.schemas.triage import HypothesisProbabilityUpdate, TriageDecision
 
 TRIAGE_USAGE_LIMITS = UsageLimits(request_limit=4, tool_calls_limit=0)
+TRIAGE_TIMEOUT_SECONDS = 90.0
 
-TRIAGE_INSTRUCTIONS = (
-    "You are Shadowbook's Always-On Real Estate Deal Intelligence Triage Agent. "
-    "You operate exclusively on 100% public data (municipal filings, zoning records, permits, "
-    "SEC disclosures, and public market releases). "
-    "Evaluate the incoming market signal against the Deal Digital Twin's underwriting hypotheses. "
-    "Return a structured TriageDecision with: "
-    "(1) calibrated severity ('info', 'watch', 'alert', or 'critical'), "
-    "(2) concise executive summary of why the signal matters, "
-    "(3) material_impact boolean, "
-    "(4) hypothesis_updates ONLY for hypotheses genuinely affected by the signal, referencing "
-    "each hypothesis's exact UUID, an updated probability strictly in [0.0, 1.0], grounded "
-    "rationale, and public source citations from the event, and "
-    "(5) a concrete recommended_action for the investment team."
-)
+TRIAGE_INSTRUCTIONS = """\
+You are Shadowbook's Always-On Real Estate Deal Intelligence Triage Agent.
+You operate exclusively on 100% public data (municipal filings, zoning records, permits,
+SEC disclosures, and public market releases).
+Evaluate the incoming market signal against the Deal Digital Twin's underwriting hypotheses
+and return a structured TriageDecision:
+- `severity`: calibrated as 'info', 'watch', 'alert', or 'critical'.
+- `summary`: crisp institutional markdown written for a fast-scrolling investment desk.
+  Open with ONE sentence in **bold** carrying the takeaway, then 2-4 concise "- " bullet
+  points naming the specific numbers, dates, filing or docket references, and entities that
+  make the signal material. Never emit a dense unbroken paragraph.
+- `material_impact`: boolean for whether the signal moves valuation, sizing, capital
+  structure, or a go/no-go decision.
+- `hypothesis_updates`: ONLY for hypotheses genuinely affected by the signal, referencing each
+  hypothesis's exact UUID, an updated probability strictly in [0.0, 1.0], a grounded
+  rationale in the same markdown style (**bold** takeaway sentence plus short bullets when the
+  reasoning has multiple moving parts), and public source citations taken from the event.
+- `recommended_action`: 1-2 crisp, directly actionable sentences for the investment team
+  (what to re-underwrite, verify, or monitor next).
+"""
+
+
+class TriageTimeoutError(Exception):
+    """Raised when the triage agent exceeds its wall-clock budget for an event."""
 
 
 @dataclass(slots=True)
@@ -125,6 +138,7 @@ async def triage_monitor_event(
     settings: Settings,
     event: Event,
     model_override: Model | str | None = None,
+    timeout_seconds: float = TRIAGE_TIMEOUT_SECONDS,
 ) -> TriageExecutionResult:
     """Run the triage agent on an Event, update hypotheses + history, and persist AgentRun."""
     if event.twin_id is None:
@@ -156,15 +170,19 @@ async def triage_monitor_event(
 
     start = time.perf_counter()
     try:
-        run_result = await agent.run(
-            prompt,
-            deps=deps,
-            model_settings=build_model_settings(strong=False),
-            usage_limits=TRIAGE_USAGE_LIMITS,
+        run_result = await asyncio.wait_for(
+            agent.run(
+                prompt,
+                deps=deps,
+                model_settings=build_model_settings(strong=False),
+                usage_limits=TRIAGE_USAGE_LIMITS,
+            ),
+            timeout=timeout_seconds,
         )
     except Exception as exc:
         latency_ms = int((time.perf_counter() - start) * 1000)
         event.triage_status = "failed"
+        timed_out = isinstance(exc, TimeoutError)
         await record_agent_run(
             db,
             agent_name="triage",
@@ -174,11 +192,19 @@ async def triage_monitor_event(
             messages=[],
             latency_ms=latency_ms,
             status="failed",
-            error_message=f"{type(exc).__name__}: {exc}",
+            error_message=(
+                f"TimeoutError: triage exceeded {timeout_seconds:g}s"
+                if timed_out
+                else f"{type(exc).__name__}: {exc}"
+            ),
             twin_id=twin.id,
             event_id=event.id,
         )
         await db.flush()
+        if timed_out:
+            raise TriageTimeoutError(
+                f"Triage agent exceeded {timeout_seconds:g}s for event '{event.id}'."
+            ) from exc
         raise
 
     latency_ms = int((time.perf_counter() - start) * 1000)
@@ -214,6 +240,7 @@ async def triage_monitor_event(
 
     updated_ids: list[uuid.UUID] = []
     breached_ids: list[uuid.UUID] = []
+    hypothesis_deltas: list[dict[str, Any]] = []
     now = utcnow()
 
     for hyp_id in target_ids:
@@ -247,13 +274,32 @@ async def triage_monitor_event(
         )
         db.add(history_row)
         updated_ids.append(hyp.id)
+        hypothesis_deltas.append(
+            {
+                "hypothesis_id": str(hyp.id),
+                "hypothesis_title": hyp.title,
+                "previous_prob": previous_prob,
+                "new_prob": clamped_prob,
+                "delta": delta,
+                "status": hyp.status,
+            }
+        )
         if hyp.status == "breached":
             breached_ids.append(hyp.id)
 
     event.triage_status = "triaged"
     event.severity = decision.severity
-    if not event.summary.strip():
-        event.summary = decision.summary
+    # The triage summary is canonical display copy; raw search excerpts stay in raw_payload.
+    event.summary = decision.summary
+    # Rebind a fresh dict so SQLAlchemy always detects the JSONB mutation.
+    payload = dict(event.raw_payload or {})
+    payload["triage"] = {
+        "summary": decision.summary,
+        "recommended_action": decision.recommended_action,
+        "material_impact": decision.material_impact,
+        "hypothesis_deltas": hypothesis_deltas,
+    }
+    event.raw_payload = payload
     twin.updated_at = now
 
     agent_run = await record_agent_run(

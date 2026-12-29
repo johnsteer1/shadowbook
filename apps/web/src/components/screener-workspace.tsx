@@ -28,12 +28,14 @@ import {
   type PromoteTwinInitialValues,
   PromoteTwinModal,
 } from "@/components/twins/promote-twin-modal";
+import { AgentProse } from "@/components/ui/agent-prose";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { CollapsibleSection } from "@/components/ui/collapsible-section";
 import { Input } from "@/components/ui/input";
 import { apiClient } from "@/lib/api/client";
+import { cleanCitationExcerpt, formatSourceDomain } from "@/lib/text-format";
 import { cn } from "@/lib/utils";
 import {
   AlertTriangle,
@@ -116,14 +118,6 @@ function focusFieldById(key: ScreenerFieldKey) {
   document.getElementById(fieldId)?.focus();
 }
 
-function extractHostname(url: string): string {
-  try {
-    return new URL(url).hostname.replace(/^www\./, "");
-  } catch {
-    return url;
-  }
-}
-
 function verdictBadgeVariant(
   verdict: ScreenerReport["verdict"],
 ): "success" | "warning" | "destructive" {
@@ -160,23 +154,6 @@ function phaseIndex(phase: StreamPhase): number {
   if (phase === "synthesizing") return 2;
   if (phase === "complete") return 3;
   return -1;
-}
-
-function splitThesisSummary(summary: string): { lead: string; bullets: string[] } {
-  const cleaned = summary.trim();
-  if (!cleaned) return { lead: "", bullets: [] };
-  let sentences = cleaned
-    .split(/(?<=[.!?])\s+(?=[A-Z0-9])/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-  // Drop redundant leading "Verdict: CAUTION (Conviction 54/100)." already shown in the KPI strip
-  if (sentences.length > 1 && /^Verdict:\s/i.test(sentences[0])) {
-    sentences = sentences.slice(1);
-  }
-  if (sentences.length <= 1) {
-    return { lead: sentences[0] ?? cleaned, bullets: [] };
-  }
-  return { lead: sentences[0], bullets: sentences.slice(1) };
 }
 
 function syncRunUrlParam(runId: string | null) {
@@ -537,15 +514,10 @@ export function ScreenerWorkspace({
     const hosts = new Set<string>();
     for (const citation of displayCitations) {
       const safeUrl = sanitizeExternalUrl(citation.url);
-      if (safeUrl) hosts.add(extractHostname(safeUrl));
+      if (safeUrl) hosts.add(formatSourceDomain(safeUrl));
     }
     return hosts.size;
   }, [displayCitations]);
-
-  const thesisParts = useMemo(
-    () => splitThesisSummary(displayReport?.thesis_summary ?? ""),
-    [displayReport?.thesis_summary],
-  );
 
   const optionalFieldCount =
     (role !== DEFAULT_ROLE ? 1 : 0) +
@@ -1476,35 +1448,20 @@ export function ScreenerWorkspace({
                     </div>
                   </div>
 
-                  {/* Scannable Executive Takeaway (Lead + Supporting Bullets) */}
-                  {thesisParts.lead ? (
+                  {/* Scannable Executive Takeaway (markdown-aware agent prose) */}
+                  {displayReport.thesis_summary?.trim() ? (
                     <div className="rounded-md border border-border/80 bg-zinc-50/70 p-3">
-                      <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                      <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
                         Underwriting Takeaway
                       </p>
-                      <p className="mt-1 text-sm font-medium leading-relaxed text-zinc-900">
-                        {thesisParts.lead}
-                      </p>
-                      {thesisParts.bullets.length > 0 ? (
-                        <ul className="mt-2 space-y-1.5 border-t border-border/60 pt-2 text-sm leading-relaxed text-zinc-700">
-                          {thesisParts.bullets.map((sentence) => (
-                            <li key={sentence} className="flex items-start gap-2">
-                              <span
-                                className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-zinc-400"
-                                aria-hidden="true"
-                              />
-                              <span>{sentence}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      ) : null}
+                      <AgentProse content={displayReport.thesis_summary} maxMeasure />
                     </div>
                   ) : null}
                 </CardContent>
               </Card>
 
-              {/* 2. Primary Analytical Grid (Tier 2 — open by default, side-by-side on 2xl) */}
-              <div className="grid items-start gap-4 2xl:grid-cols-2">
+              {/* 2. Primary Analytical Grid (Tier 2 — open by default, side-by-side on xl+) */}
+              <div className="grid items-start gap-4 xl:grid-cols-2">
                 <CollapsibleSection
                   title="Red-Flag Matrix"
                   icon={<AlertTriangle className="h-4 w-4 text-zinc-700" />}
@@ -1566,17 +1523,17 @@ export function ScreenerWorkspace({
                                 {flag.severity}
                               </Badge>
                             </div>
-                            <p className="mt-1.5 text-sm leading-relaxed text-zinc-700">
-                              {flag.detail}
-                            </p>
+                            {flag.detail?.trim() ? (
+                              <AgentProse content={flag.detail} size="xs" className="mt-1.5" />
+                            ) : null}
                             {safeUrl ? (
                               <a
                                 href={safeUrl}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="mt-2 inline-flex items-center gap-1 rounded border border-border/80 bg-background px-2 py-0.5 font-mono text-[11px] text-zinc-700 transition-colors hover:border-zinc-400 hover:text-zinc-950"
+                                className="mt-2 inline-flex max-w-full items-center gap-1 rounded border border-border/80 bg-background px-2 py-0.5 font-mono text-[11px] text-zinc-700 transition-colors hover:border-zinc-400 hover:text-zinc-950"
                               >
-                                {extractHostname(safeUrl)}
+                                <span className="truncate">{formatSourceDomain(safeUrl)}</span>
                                 <ExternalLink className="h-3 w-3" />
                               </a>
                             ) : null}
@@ -1674,9 +1631,9 @@ export function ScreenerWorkspace({
                                 title={`Breach threshold: ${thresholdPct}%`}
                               />
                             </div>
-                            <p className="mt-2 text-xs leading-relaxed text-zinc-600">
-                              {hyp.rationale}
-                            </p>
+                            {hyp.rationale?.trim() ? (
+                              <AgentProse content={hyp.rationale} size="xs" className="mt-2" />
+                            ) : null}
                           </div>
                         );
                       })}
@@ -1744,6 +1701,7 @@ export function ScreenerWorkspace({
               <div className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
                 {displayCitations.map((citation) => {
                   const safeUrl = sanitizeExternalUrl(citation.url);
+                  const excerpt = cleanCitationExcerpt(citation.excerpt ?? "");
                   return (
                     <div
                       key={citation.url}
@@ -1753,9 +1711,9 @@ export function ScreenerWorkspace({
                         <p className="line-clamp-2 text-sm font-medium text-foreground">
                           {citation.title}
                         </p>
-                        {citation.excerpt ? (
+                        {excerpt ? (
                           <p className="mt-1.5 line-clamp-3 text-xs leading-relaxed text-muted-foreground">
-                            {citation.excerpt}
+                            {excerpt}
                           </p>
                         ) : null}
                       </div>
@@ -1766,7 +1724,7 @@ export function ScreenerWorkspace({
                           rel="noopener noreferrer"
                           className="mt-2.5 inline-flex items-center gap-1 font-mono text-[11px] text-zinc-700 underline decoration-zinc-300 underline-offset-2 transition-colors hover:text-zinc-950"
                         >
-                          {extractHostname(safeUrl)}
+                          <span className="truncate">{formatSourceDomain(safeUrl)}</span>
                           <ExternalLink className="h-3 w-3 shrink-0" />
                         </a>
                       ) : null}

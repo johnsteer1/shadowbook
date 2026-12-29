@@ -79,7 +79,7 @@ export function MonitorsPanel({ monitors }: MonitorsPanelProps) {
                   Query & Monitor ID
                 </summary>
                 <div className="mt-2 space-y-1.5">
-                  <p className="rounded bg-background px-2.5 py-1.5 font-mono text-[11px] text-muted-foreground">
+                  <p className="break-words rounded bg-background px-2.5 py-1.5 font-mono text-[11px] text-muted-foreground">
                     {monitor.query}
                   </p>
                   {monitor.parallel_monitor_id ? (
