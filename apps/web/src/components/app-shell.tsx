@@ -17,11 +17,11 @@ import { usePathname } from "next/navigation";
 import type * as React from "react";
 
 const NAV_ITEMS = [
-  { href: "/", label: "Showcase Twins", shortLabel: "Twins", icon: Building2 },
+  { href: "/", label: "Deal Twins", shortLabel: "Twins", icon: Building2 },
   { href: "/screen", label: "Red-Team Screener", shortLabel: "Screener", icon: ShieldAlert },
   { href: "/radar", label: "Alt-Data Radar", shortLabel: "Radar", icon: Radar },
-  { href: "/evals", label: "Evals & Economics", shortLabel: "Evals", icon: BarChart3 },
   { href: "/guide", label: "Guide", shortLabel: "Guide", icon: BookOpen },
+  { href: "/evals", label: "Evals & Economics", shortLabel: "Evals", icon: BarChart3 },
 ];
 
 const CONTAINER_CLASS = "mx-auto w-full max-w-[1600px] px-4 sm:px-6 lg:px-8";

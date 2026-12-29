@@ -287,7 +287,7 @@ export function TwinWorkspaceClient({
             className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
-            All Twins
+            Back to Deal Twins
           </Link>
           <span className="text-muted-foreground">/</span>
           <Badge variant="secondary">{twin.asset_class}</Badge>
@@ -498,11 +498,19 @@ export function TwinWorkspaceClient({
       {/* Institutional 12-Column Workspace Grid (7 / 5 split) */}
       <div className="grid gap-4 lg:grid-cols-12">
         <div className="min-w-0 space-y-4 lg:col-span-7">
-          <HypothesisGaugeList
-            hypotheses={hypotheses}
-            selectedHypothesisId={selectedHypothesisId}
-            onSelectHypothesis={handleSelectHypothesis}
-          />
+          <div className="space-y-1.5">
+            {hypotheses.length > 0 ? (
+              <p className="text-xs text-muted-foreground">
+                Each hypothesis probability updates automatically when always-on public monitors
+                ingest new filings, permits, or news.
+              </p>
+            ) : null}
+            <HypothesisGaugeList
+              hypotheses={hypotheses}
+              selectedHypothesisId={selectedHypothesisId}
+              onSelectHypothesis={handleSelectHypothesis}
+            />
+          </div>
           <ProbabilityHistoryChart
             hypotheses={hypotheses}
             selectedHypothesisId={selectedHypothesisId}
