@@ -209,6 +209,40 @@ async def test_failed_fetch_is_retryable_and_recovers(
     assert retried.json()["status"] == "processed"
 
 
+@respx.mock
+async def test_replayed_callback_cannot_restart_failing_triage_forever(
+    db_session: AsyncSession, test_settings: Settings, twin: Twin
+) -> None:
+    calls = 0
+
+    def _failing_triage(_messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
+        nonlocal calls
+        calls += 1
+        raise RuntimeError("Simulated LLM outage")
+
+    async def _override_db() -> AsyncIterator[AsyncSession]:
+        yield db_session
+
+    respx.get(EVENTS_URL).mock(return_value=httpx.Response(200, json=FINDINGS))
+    app = create_app(enable_telemetry=False)
+    app.dependency_overrides[get_db] = _override_db
+    app.dependency_overrides[get_settings] = lambda: test_settings
+    app.dependency_overrides[get_accounting_session_factory] = lambda: None
+    app.dependency_overrides[get_triage_model_override] = lambda: FunctionModel(_failing_triage)
+    body = _callback()
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+    ) as http:
+        codes = [
+            (
+                await http.post(WEBHOOK_PATH, content=body, headers=_headers(body, test_settings))
+            ).status_code
+            for _ in range(17)
+        ]
+    assert codes == [502] * 15 + [200] * 2
+    assert calls == 15
+
+
 async def test_execution_status_callbacks_are_acknowledged_without_triage(
     client: httpx.AsyncClient, test_settings: Settings, twin: Twin, prompts: list[str]
 ) -> None:

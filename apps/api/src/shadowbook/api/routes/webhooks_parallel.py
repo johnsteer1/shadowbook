@@ -15,7 +15,7 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import ValidationError
 from pydantic_ai.models import Model
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -23,12 +23,15 @@ from shadowbook.agents.triage import triage_monitor_event
 from shadowbook.api.dependencies import get_parallel_client, get_triage_model_override
 from shadowbook.config import Settings, get_settings
 from shadowbook.db.base import utcnow
-from shadowbook.db.models import Event, Monitor, Twin
+from shadowbook.db.models import AgentRun, Event, Monitor, Twin
 from shadowbook.db.session import get_db
 from shadowbook.parallel.client import ParallelClient, SpendCapExceededError
 from shadowbook.schemas.triage import ParallelWebhookPayload, ParallelWebhookResponse
 
 logger = logging.getLogger(__name__)
+
+# Parallel's doubling backoff from 5 seconds fits about 15 deliveries into its 48-hour window.
+_MAX_TRIAGE_ATTEMPTS = 15
 
 router = APIRouter(prefix="/webhooks", tags=["webhooks"])
 
@@ -44,7 +47,8 @@ def _is_valid_parallel_signature(
     """Check a Standard Webhooks signature: `v1,<base64>` over `id.timestamp.body`.
 
     Timestamp age is deliberately not enforced: Parallel retries for up to 48 hours without
-    documenting whether it re-stamps attempts, and replays are already deduplicated by event ID.
+    documenting whether it re-stamps attempts. Replays are deduplicated by event ID, and events
+    whose triage failed can only be retried `_MAX_TRIAGE_ATTEMPTS` times.
     """
     # Parallel still signs with the whole secret as the raw key for some older accounts.
     keys = [secret.encode("utf-8")]
@@ -239,7 +243,16 @@ async def receive_parallel_webhook(
     twin: Twin | None = None
 
     if existing is not None:
-        # Allow retries to re-triage a previously failed delivery while preserving the event row.
+        # Allow retries to re-triage a previously failed delivery while preserving the event row,
+        # but only so often: a captured callback stays validly signed forever.
+        attempts = await db.scalar(
+            select(func.count(AgentRun.id)).where(
+                AgentRun.event_id == existing.id, AgentRun.agent_name == "triage"
+            )
+        )
+        if int(attempts or 0) >= _MAX_TRIAGE_ATTEMPTS:
+            logger.error("Giving up on webhook event %s after %s attempts", existing.id, attempts)
+            return await _build_duplicate_response(db, existing)
         event = existing
         event.triage_status = "pending"
         if event.twin_id is not None:
