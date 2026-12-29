@@ -31,6 +31,8 @@ class Settings(BaseSettings):
     parallel_api_key: str = Field(default="")
     parallel_base_url: str = Field(default="https://api.parallel.ai")
     parallel_daily_spend_cap_usd: float = Field(default=25.0, ge=0.0)
+    # Monitors bill on every run, which the daily cap cannot see, so their number is limited too.
+    max_active_parallel_monitors: int = Field(default=25, ge=0)
 
     app_access_code: str = Field(default="")
     webhook_secret: str = Field(default="")
