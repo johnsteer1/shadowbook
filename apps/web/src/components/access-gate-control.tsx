@@ -135,8 +135,12 @@ export function AccessGateControl() {
   if (!gateConfigured) {
     return (
       <span className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-border bg-muted px-2.5 text-xs font-medium text-muted-foreground">
-        <Unlock className="h-3.5 w-3.5" aria-hidden="true" />
-        Open Mode
+        {unlocked ? (
+          <Unlock className="h-3.5 w-3.5" aria-hidden="true" />
+        ) : (
+          <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+        )}
+        {unlocked ? "Open Mode" : "Paid Triggers Unavailable"}
       </span>
     );
   }
