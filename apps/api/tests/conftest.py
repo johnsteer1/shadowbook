@@ -28,6 +28,7 @@ def test_settings() -> Settings:
         parallel_daily_spend_cap_usd=10.0,
         app_access_code="test-secret-code",
         webhook_secret="test-webhook-secret",
+        parallel_webhook_secret="whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw",
         logfire_token="",
     )
 

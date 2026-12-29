@@ -685,7 +685,10 @@ export function PromoteTwinModal({
                         onChange={(e) => setRegisterParallelMonitor(e.target.checked)}
                         className="h-4 w-4 rounded border-input accent-primary disabled:opacity-50"
                       />
-                      <span>Register live Parallel Web Systems monitor webhook immediately</span>
+                      <span>
+                        Register with Parallel Web Systems now (paid). If unticked, the query is
+                        saved but never runs.
+                      </span>
                     </label>
                   </div>
                 ) : null}

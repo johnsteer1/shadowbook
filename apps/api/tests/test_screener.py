@@ -202,10 +202,10 @@ async def test_parallel_client_extended_endpoints_and_accounting(
             },
         )
     )
-    respx.delete("https://api.parallel.ai/v1/monitors/mon_123").mock(
+    respx.post("https://api.parallel.ai/v1/monitors/mon_123/cancel").mock(
         return_value=httpx.Response(200, json={"monitor_id": "mon_123", "status": "cancelled"})
     )
-    respx.delete("https://api.parallel.ai/v1/monitors/mon_204").mock(
+    respx.post("https://api.parallel.ai/v1/monitors/mon_204/cancel").mock(
         return_value=httpx.Response(204)
     )
 

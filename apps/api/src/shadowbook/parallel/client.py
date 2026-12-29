@@ -36,6 +36,7 @@ ESTIMATED_SKU_COST_USD: dict[str, float] = {
     "extract:advanced": 0.015,
     "monitor:create": 0.010,
     "monitor:cancel": 0.000,
+    "monitor:events": 0.000,
     "task:lite": 0.020,
     "task:base": 0.050,
     "task:core": 0.150,
@@ -113,8 +114,14 @@ class ParallelMonitorResponse(BaseModel):
     raw: dict[str, Any] = Field(default_factory=dict)
 
 
+class ParallelMonitorEventsResponse(BaseModel):
+    """Typed response from GET /v1/monitors/{monitor_id}/events."""
+
+    events: list[dict[str, Any]]
+
+
 class ParallelCancelMonitorResponse(BaseModel):
-    """Typed response from DELETE /v1/monitors/{monitor_id}."""
+    """Typed response from POST /v1/monitors/{monitor_id}/cancel."""
 
     monitor_id: str
     status: str = "cancelled"
@@ -308,12 +315,13 @@ class ParallelClient:
     async def _request_with_accounting(
         self,
         *,
-        method: Literal["GET", "POST", "DELETE"],
+        method: Literal["GET", "POST"],
         endpoint: str,
         sku: str,
         estimated_cost_usd: float,
         units: float,
         payload: dict[str, Any] | None = None,
+        params: dict[str, str] | None = None,
         twin_id: uuid.UUID | None = None,
         agent_run_id: uuid.UUID | None = None,
         metadata: dict[str, Any] | None = None,
@@ -335,7 +343,9 @@ class ParallelClient:
                     method, endpoint, headers=self._headers(), json=payload
                 )
             else:
-                response = await self._http.request(method, endpoint, headers=self._headers())
+                response = await self._http.request(
+                    method, endpoint, headers=self._headers(), params=params
+                )
         except asyncio.CancelledError:
             latency_ms = int((time.perf_counter() - start) * 1000)
             with contextlib.suppress(Exception):
@@ -492,7 +502,7 @@ class ParallelClient:
             "frequency": frequency,
             "processor": "lite",
             "settings": settings_payload,
-            "webhook": {"url": webhook_url},
+            "webhook": {"url": webhook_url, "event_types": ["monitor.event.detected"]},
         }
         response = await self._post_with_accounting(
             endpoint="/v1/monitors",
@@ -516,12 +526,12 @@ class ParallelClient:
         *,
         twin_id: uuid.UUID | None = None,
     ) -> ParallelCancelMonitorResponse:
-        """Execute DELETE /v1/monitors/{monitor_id} with ledger accounting."""
+        """Execute POST /v1/monitors/{monitor_id}/cancel with ledger accounting."""
         safe_id = _sanitize_path_segment(monitor_id, "monitor_id")
         sku = "monitor:cancel"
         response = await self._request_with_accounting(
-            method="DELETE",
-            endpoint=f"/v1/monitors/{safe_id}",
+            method="POST",
+            endpoint=f"/v1/monitors/{safe_id}/cancel",
             sku=sku,
             estimated_cost_usd=ESTIMATED_SKU_COST_USD[sku],
             units=1.0,
@@ -534,6 +544,28 @@ class ParallelClient:
             status=str(data.get("status") or "cancelled"),
             raw=data,
         )
+
+    async def get_monitor_events(
+        self,
+        monitor_id: str,
+        *,
+        event_group_id: str,
+        twin_id: uuid.UUID | None = None,
+    ) -> ParallelMonitorEventsResponse:
+        """Execute GET /v1/monitors/{monitor_id}/events for a single monitor execution."""
+        safe_id = _sanitize_path_segment(monitor_id, "monitor_id")
+        sku = "monitor:events"
+        response = await self._request_with_accounting(
+            method="GET",
+            endpoint=f"/v1/monitors/{safe_id}/events",
+            sku=sku,
+            estimated_cost_usd=ESTIMATED_SKU_COST_USD[sku],
+            units=1.0,
+            params={"event_group_id": event_group_id},
+            twin_id=twin_id,
+            metadata={"monitor_id": monitor_id.strip(), "event_group_id": event_group_id},
+        )
+        return ParallelMonitorEventsResponse.model_validate(response.json())
 
     async def create_task_run(
         self,

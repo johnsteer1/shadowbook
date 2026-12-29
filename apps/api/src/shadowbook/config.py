@@ -34,6 +34,8 @@ class Settings(BaseSettings):
 
     app_access_code: str = Field(default="")
     webhook_secret: str = Field(default="")
+    # Account secret from Parallel's Settings -> Webhooks page; verifies monitor callbacks.
+    parallel_webhook_secret: str = Field(default="")
     allow_unsigned_webhooks_in_dev: bool = Field(default=False)
     logfire_token: str = Field(default="")
 
