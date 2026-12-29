@@ -85,7 +85,7 @@ jobs:
             --min-instances=0 \
             --max-instances=4 \
             --set-env-vars="ENVIRONMENT=production" \
-            --set-secrets="DATABASE_URL=DATABASE_URL:latest,OPENROUTER_API_KEY=OPENROUTER_API_KEY:latest,PARALLEL_API_KEY=PARALLEL_API_KEY:latest,LOGFIRE_TOKEN=LOGFIRE_TOKEN:latest,APP_ACCESS_CODE=APP_ACCESS_CODE:latest,WEBHOOK_SECRET=WEBHOOK_SECRET:latest"
+            --set-secrets="DATABASE_URL=DATABASE_URL:latest,OPENROUTER_API_KEY=OPENROUTER_API_KEY:latest,PARALLEL_API_KEY=PARALLEL_API_KEY:latest,PARALLEL_WEBHOOK_SECRET=PARALLEL_WEBHOOK_SECRET:latest,LOGFIRE_TOKEN=LOGFIRE_TOKEN:latest,APP_ACCESS_CODE=APP_ACCESS_CODE:latest,WEBHOOK_SECRET=WEBHOOK_SECRET:latest"
           API_URL="$(gcloud run services describe shadowbook-api --project="$GCP_PROJECT_ID" --region="$GCP_REGION" --format='value(status.url)')"
           echo "API_URL=$API_URL" >> "$GITHUB_ENV"
 
