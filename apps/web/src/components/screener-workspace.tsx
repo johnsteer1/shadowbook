@@ -1005,7 +1005,7 @@ export function ScreenerWorkspace({
         {/* LEFT RAIL — Recent Public Screens (sticky on lg+, collapsible on mobile/tablet) */}
         <aside className="min-w-0 lg:sticky lg:top-20">
           <Card>
-            <div className="flex items-center justify-between gap-2 px-3.5 py-2.5">
+            <div className="flex items-center justify-between gap-2 px-3.5 pt-2.5 pb-1">
               <div className="flex min-w-0 items-center gap-2">
                 <History className="h-4 w-4 shrink-0 text-zinc-700" />
                 <h2 className="text-sm font-semibold tracking-tight text-foreground">
@@ -1044,6 +1044,10 @@ export function ScreenerWorkspace({
                 </Button>
               </div>
             </div>
+
+            <p className="px-3.5 pb-2 text-[11px] leading-snug text-muted-foreground">
+              Open to inspect read-only — no access code needed.
+            </p>
 
             {displayReport && !recentListOpen ? (
               <div className="flex items-center justify-between gap-1.5 px-3.5 pb-2 text-[11px] text-muted-foreground lg:hidden">

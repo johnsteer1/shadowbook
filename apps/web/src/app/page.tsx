@@ -1,8 +1,9 @@
+import { HomeOrientationStrip } from "@/components/home-orientation-strip";
 import { type TwinSortMode, TwinsGalleryClient } from "@/components/twins/twins-gallery-client";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { type ApiSchemas, createServerApiClient } from "@/lib/api/client";
-import { AlertTriangle, ShieldAlert } from "lucide-react";
+import { AlertTriangle, BookOpen, ShieldAlert } from "lucide-react";
 import Link from "next/link";
 
 export const dynamic = "force-dynamic";
@@ -51,13 +52,22 @@ export default async function HomePage({
           </p>
         </div>
 
-        <Link
-          href="/screen"
-          className="inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          <ShieldAlert className="h-4 w-4" />
-          60s Red-Team Screen
-        </Link>
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <Link
+            href="/guide"
+            className="inline-flex h-9 items-center justify-center gap-2 rounded-md border border-border bg-background px-3.5 text-sm font-medium text-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <BookOpen className="h-4 w-4" />
+            How It Works
+          </Link>
+          <Link
+            href="/screen"
+            className="inline-flex h-9 items-center justify-center gap-2 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <ShieldAlert className="h-4 w-4" />
+            60s Red-Team Screen
+          </Link>
+        </div>
       </section>
 
       {!result.ok ? (
@@ -79,11 +89,17 @@ export default async function HomePage({
           </CardContent>
         </Card>
       ) : (
-        <TwinsGalleryClient
-          initialTwins={result.items}
-          initialAssetClass={initialAssetClass}
-          initialSort={initialSort}
-        />
+        <>
+          <HomeOrientationStrip
+            featuredTwinSlug={result.items.length > 0 ? result.items[0].slug : null}
+            featuredTwinName={result.items.length > 0 ? result.items[0].name : null}
+          />
+          <TwinsGalleryClient
+            initialTwins={result.items}
+            initialAssetClass={initialAssetClass}
+            initialSort={initialSort}
+          />
+        </>
       )}
     </div>
   );
