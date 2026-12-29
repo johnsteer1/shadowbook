@@ -7,7 +7,7 @@ import hmac
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from shadowbook.api.auth import (
@@ -23,12 +23,22 @@ from shadowbook.schemas.auth import AccessStatusResponse, UnlockRequest, UnlockR
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 _MAX_FAILED_UNLOCK_ATTEMPTS = 10
+# Ceiling across all callers. The API is publicly reachable, so a caller that skips the web app
+# can still choose its own per-client key; this limit does not depend on request headers.
+_MAX_FAILED_UNLOCK_ATTEMPTS_TOTAL = 50
 _UNLOCK_WINDOW_MINUTES = 15
+# Serializes attempts so a parallel burst cannot all pass the check before failures are recorded.
+_UNLOCK_LOCK_KEY = 738_219_402
 
 
 def _client_ip_hash(request: Request) -> str:
-    forwarded = request.headers.get("x-forwarded-for", "")
-    raw_ip = forwarded.split(",")[0].strip() if forwarded else ""
+    """Hash the caller's address as recorded by our infrastructure, not as claimed by the caller.
+
+    Cloud Run appends the connecting address to X-Forwarded-For. Via the web app that yields
+    `<caller-supplied...>, <client>, <web app>`, so the client is second from the right.
+    """
+    hops = [h.strip() for h in request.headers.get("x-forwarded-for", "").split(",") if h.strip()]
+    raw_ip = hops[-2] if len(hops) >= 2 else (hops[0] if hops else "")
     if not raw_ip and request.client is not None:
         raw_ip = request.client.host
     return hashlib.sha256((raw_ip or "unknown").encode("utf-8")).hexdigest()[:24]
@@ -66,14 +76,24 @@ async def unlock_access(
 
     ip_hash = _client_ip_hash(request)
     cutoff = datetime.now(tz=UTC) - timedelta(minutes=_UNLOCK_WINDOW_MINUTES)
-    recent_failures = await db.scalar(
-        select(func.count(ApiUsageLedger.id)).where(
-            ApiUsageLedger.service == "auth_unlock_fail",
-            ApiUsageLedger.model_or_sku == ip_hash,
-            ApiUsageLedger.recorded_at >= cutoff,
+    bind = db.get_bind()
+    if bind is not None and bind.dialect.name == "postgresql":
+        await db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _UNLOCK_LOCK_KEY})
+    total_failures, client_failures = (
+        await db.execute(
+            select(
+                func.count(ApiUsageLedger.id),
+                func.count(ApiUsageLedger.id).filter(ApiUsageLedger.model_or_sku == ip_hash),
+            ).where(
+                ApiUsageLedger.service == "auth_unlock_fail",
+                ApiUsageLedger.recorded_at >= cutoff,
+            )
         )
-    )
-    if int(recent_failures or 0) >= _MAX_FAILED_UNLOCK_ATTEMPTS:
+    ).one()
+    if (
+        client_failures >= _MAX_FAILED_UNLOCK_ATTEMPTS
+        or total_failures >= _MAX_FAILED_UNLOCK_ATTEMPTS_TOTAL
+    ):
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="Too many failed access attempts. Please try again later.",
